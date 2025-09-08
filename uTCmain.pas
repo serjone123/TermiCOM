@@ -23,8 +23,9 @@ uses
   Windows, ComPort, FMX.EditBox, FMX.NumberBox
 , System.Diagnostics
 , CircularBuffer
-, Core.JsonSettings ,
-FMX.Menus, FMX.Layouts, FMX.TabControl, FMX.Ani, FMX.Objects
+, Core.JsonSettings
+, System.IOUtils
+, FMX.Menus, FMX.Layouts, FMX.TabControl, FMX.Ani, FMX.Objects
   ;
 
 type
@@ -42,7 +43,7 @@ type
     btClearBuffer: TButton;
     btOpenPort: TButton;
     cbSelectComPort: TComboBox;
-    Layout1: TLayout;
+    lyMacroButtons: TLayout;
     btM3: TButton;
     btM2: TButton;
     tiSettings: TTabItem;
@@ -88,7 +89,7 @@ type
     lbStatus: TLabel;
     btM8: TButton;
     btM11: TButton;
-    Layout2: TLayout;
+    lyComSettings: TLayout;
     Rectangle1: TRectangle;
     rtbg1: TRectangle;
     Rectangle2: TRectangle;
@@ -105,6 +106,11 @@ type
     nbRepeatTime: TNumberBox;
     cbScroll: TCheckBox;
     cbHEX: TCheckBox;
+    lyToolBar: TLayout;
+    btSave: TButton;
+    Rectangle3: TRectangle;
+    OpenDialog: TOpenDialog;
+    SaveDialog: TSaveDialog;
     procedure cbSelectComPortEnter(Sender: TObject);
     procedure btOpenPortClick(Sender: TObject);
     procedure cbSelectComPortClosePopup(Sender: TObject);
@@ -118,6 +124,7 @@ type
     procedure tbMaxChange(Sender: TObject);
     procedure btSendHexClick(Sender: TObject);
     procedure btM2Click(Sender: TObject);
+    procedure btSaveClick(Sender: TObject);
     procedure Button2Click(Sender: TObject);
     procedure Button3Click(Sender: TObject);
     procedure cbSendCharChange(Sender: TObject);
@@ -138,6 +145,7 @@ type
     procedure OnClose(APortName: string) ;
     procedure SendStr(strWrite: string);
     procedure SendBytes(Bytes: TBytes);
+    procedure AddHistory(CB: TComboEdit; DoClear: boolean = true);
   public
     { Public declarations }
   end;
@@ -152,12 +160,26 @@ implementation
 
 {$R *.fmx}
 
+procedure TfmTermiCOM.AddHistory(CB: TComboEdit; DoClear: boolean);
+begin
+
+  if CB.Text = EmptyStr then exit;
+
+  if not CB.Items.Text.Contains(CB.Text)  then
+  CB.Items.Add(ceSendStr.Text)  ;
+
+  if DoClear then
+    CB.Text:='';
+end;
+
 procedure TfmTermiCOM.btSendClick(Sender: TObject);
 begin
   SendStr(ceSendStr.Text);
   //ceSendStr.Items.Insert(0, ceSendStr.Text)  ;
-  ceSendStr.Items.Add(ceSendStr.Text)  ;
-  ceSendStr.Text:='';
+  AddHistory(ceSendStr);
+
+  ceSendStr.SetFocus;
+  ceSendStr.GoToTextEnd;
 end;
 
 procedure TfmTermiCOM.btSendHexClick(Sender: TObject);
@@ -188,7 +210,8 @@ end;
 
 procedure TfmTermiCOM.btClearBufferClick(Sender: TObject);
 begin
-  SS.Clear;
+  //SS.Clear;
+  cb.Clear;
   memo1.Lines.Clear;
 end;
 
@@ -254,6 +277,25 @@ var
 begin
   b:= Sender as TButton;
   SendStr(b.Text);
+end;
+
+procedure TfmTermiCOM.btSaveClick(Sender: TObject);
+var
+  FileName: string;
+begin
+  if SaveDialog.Execute then
+    begin
+      FileName:= SaveDialog.FileName;
+      try
+        Memo1.Lines.SaveToFile(FileName) ;
+        lbStatus.text := 'Сохранено: '+ FileName;
+      except
+         on e: Exception do
+           begin
+             Memo1.Lines.Add(FileName+', Ошибка сохранения файла: '+  e.Message+#13);
+           end;
+      end;
+    end;
 end;
 
 procedure TfmTermiCOM.Button2Click(Sender: TObject);
@@ -337,7 +379,7 @@ begin
   cbSelectComPort.Items.Text:= TComPort.GetPorts;
   cbSelectComPortClosePopup(self) ;
 
-  Settings := TJsonSettings.Create('settings.json');
+  Settings := TJsonSettings.Create(extractFilePath(ParamStr(0)) + 'settings.json');
 
   for I := 1 to 12 do
    begin
@@ -363,6 +405,11 @@ begin
    if (sComPort<>'') and (cbSelectComPort.Items.IndexOf(sComPort)<>-1)  then
      cbSelectComPort.ItemIndex:= cbSelectComPort.Items.IndexOf(sComPort);
 
+
+  if TFile.Exists(extractFilePath(ParamStr(0)) + 'sendhistory.txt') then
+  begin
+    ceSendStr.Items.LoadFromFile(extractFilePath(ParamStr(0)) + 'sendhistory.txt')
+  end;
 end;
 
 procedure TfmTermiCOM.FormDestroy(Sender: TObject);
@@ -372,7 +419,7 @@ begin
   SS.Free ;
   CB.Free ;
 
-  for I := 1 to 8 do
+  for I := 1 to 12 do
    begin
      var lbi := (findcomponent('lbiM'+inttostr(i)) as TListBoxItem) ;
      if lbi<> nil then
@@ -387,7 +434,9 @@ begin
 
    Settings.SetValue('ComPort', cbSelectComPort.Text);
 
-  Settings.Free ;
+   Settings.Free ;
+
+   ceSendStr.Items.SaveToFile(extractFilePath(ParamStr(0)) + 'sendhistory.txt')
 end;
 
 procedure TfmTermiCOM.ceSendStrKeyUp(Sender: TObject; var Key: Word; var
@@ -528,6 +577,7 @@ end;
 
 procedure TfmTermiCOM.tmSendCharTimer(Sender: TObject);
 begin
+  tmSendChar.Interval := trunc(nbRepeatTime.Value);
   SendStr(chr(trunc(nbCharToSend.Value)));
 end;
 

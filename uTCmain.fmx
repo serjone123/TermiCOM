@@ -3,7 +3,7 @@ object fmTermiCOM: TfmTermiCOM
   Top = 0
   Caption = 'TermiCOM'
   ClientHeight = 400
-  ClientWidth = 720
+  ClientWidth = 787
   Constraints.MinHeight = 400.000000000000000000
   Constraints.MinWidth = 720.000000000000000000
   FormFactor.Width = 320
@@ -14,18 +14,18 @@ object fmTermiCOM: TfmTermiCOM
   DesignerMasterStyle = 0
   object TabControl: TTabControl
     Align = Client
-    Size.Width = 720.000000000000000000
+    Size.Width = 787.000000000000000000
     Size.Height = 378.000000000000000000
     Size.PlatformDefault = False
     TabIndex = 0
     TabOrder = 6
     TabPosition = PlatformDefault
     Sizes = (
-      720s
+      787s
       352s
-      720s
+      787s
       352s
-      720s
+      787s
       352s)
     object tiTerminal: TTabItem
       CustomIcon = <
@@ -50,36 +50,36 @@ object fmTermiCOM: TfmTermiCOM
         TextSettings.WordWrap = True
         OnChangeTracking = Memo1ChangeTracking
         Align = Client
-        Size.Width = 640.000000000000000000
-        Size.Height = 306.000000000000000000
+        Size.Width = 707.000000000000000000
+        Size.Height = 281.000000000000000000
         Size.PlatformDefault = False
         TabOrder = 0
         OnKeyUp = ceSendStrKeyUp
         OnKeyDown = Memo1KeyDown
-        Viewport.Width = 636.000000000000000000
-        Viewport.Height = 302.000000000000000000
+        Viewport.Width = 703.000000000000000000
+        Viewport.Height = 277.000000000000000000
       end
       object tmSendChar: TTimer
         Enabled = False
         Interval = 500
         OnTimer = tmSendCharTimer
         Left = 96
-        Top = 80
+        Top = 88
       end
       object pmPorts: TPopupMenu
         Left = 24
-        Top = 75
+        Top = 91
       end
       object lySendPn: TLayout
         Align = MostBottom
         Position.Y = 330.000000000000000000
-        Size.Width = 720.000000000000000000
+        Size.Width = 787.000000000000000000
         Size.Height = 22.000000000000000000
         Size.PlatformDefault = False
         TabOrder = 8
         object Rectangle2: TRectangle
           Align = Contents
-          Size.Width = 720.000000000000000000
+          Size.Width = 787.000000000000000000
           Size.Height = 22.000000000000000000
           Size.PlatformDefault = False
         end
@@ -91,7 +91,7 @@ object fmTermiCOM: TfmTermiCOM
           ItemIndex = -1
           Margins.Top = 1.000000000000000000
           Margins.Bottom = 1.000000000000000000
-          Size.Width = 573.000000000000000000
+          Size.Width = 640.000000000000000000
           Size.Height = 20.000000000000000000
           Size.PlatformDefault = False
           OnKeyUp = ceSendStrKeyUp
@@ -104,7 +104,7 @@ object fmTermiCOM: TfmTermiCOM
           Padding.Right = 2.000000000000000000
           Padding.Bottom = 2.000000000000000000
           Margins.Right = 4.000000000000000000
-          Position.X = 573.000000000000000000
+          Position.X = 640.000000000000000000
           Size.Width = 59.000000000000000000
           Size.Height = 22.000000000000000000
           Size.PlatformDefault = False
@@ -117,7 +117,7 @@ object fmTermiCOM: TfmTermiCOM
           Margins.Top = 2.000000000000000000
           Margins.Right = 4.000000000000000000
           Margins.Bottom = 2.000000000000000000
-          Position.X = 640.000000000000000000
+          Position.X = 707.000000000000000000
           Position.Y = 2.000000000000000000
           Size.Width = 76.000000000000000000
           Size.Height = 18.000000000000000000
@@ -125,6 +125,7 @@ object fmTermiCOM: TfmTermiCOM
           TabOrder = 6
           Text = #1054#1090#1087#1088#1072#1074#1080#1090#1100
           TextSettings.Trimming = None
+          OnClick = btSendClick
         end
       end
       object tmUpdateCOMData: TTimer
@@ -133,9 +134,9 @@ object fmTermiCOM: TfmTermiCOM
         Left = 200
         Top = 88
       end
-      object Layout1: TLayout
+      object lyMacroButtons: TLayout
         Align = MostRight
-        Position.X = 640.000000000000000000
+        Position.X = 707.000000000000000000
         Size.Width = 80.000000000000000000
         Size.Height = 330.000000000000000000
         Size.PlatformDefault = False
@@ -178,21 +179,6 @@ object fmTermiCOM: TfmTermiCOM
           TextSettings.WordWrap = True
           TextSettings.Trimming = None
           OnClick = btM2Click
-        end
-        object btClearBuffer: TButton
-          Align = Top
-          Margins.Left = 4.000000000000000000
-          Margins.Top = 4.000000000000000000
-          Margins.Right = 4.000000000000000000
-          Position.X = 4.000000000000000000
-          Position.Y = 4.000000000000000000
-          Size.Width = 72.000000000000000000
-          Size.Height = 22.000000000000000000
-          Size.PlatformDefault = False
-          TabOrder = 0
-          Text = #1054#1095#1080#1089#1090#1080#1090#1100
-          TextSettings.Trimming = None
-          OnClick = btClearBufferClick
         end
         object btM4: TButton
           Align = Bottom
@@ -350,17 +336,32 @@ object fmTermiCOM: TfmTermiCOM
           TextSettings.Trimming = None
           OnClick = btM2Click
         end
+        object btClearBuffer: TButton
+          Align = Top
+          Margins.Left = 4.000000000000000000
+          Margins.Top = 4.000000000000000000
+          Margins.Right = 4.000000000000000000
+          Position.X = 4.000000000000000000
+          Position.Y = 4.000000000000000000
+          Size.Width = 72.000000000000000000
+          Size.Height = 22.000000000000000000
+          Size.PlatformDefault = False
+          TabOrder = 0
+          Text = #1054#1095#1080#1089#1090#1080#1090#1100
+          TextSettings.Trimming = None
+          OnClick = btClearBufferClick
+        end
       end
-      object Layout2: TLayout
+      object lyComSettings: TLayout
         Align = Top
-        Size.Width = 640.000000000000000000
+        Size.Width = 707.000000000000000000
         Size.Height = 24.000000000000000000
         Size.PlatformDefault = False
         TabOrder = 10
         object rtbg1: TRectangle
           Align = Contents
           Fill.Color = claWhitesmoke
-          Size.Width = 640.000000000000000000
+          Size.Width = 707.000000000000000000
           Size.Height = 24.000000000000000000
           Size.PlatformDefault = False
         end
@@ -416,13 +417,13 @@ object fmTermiCOM: TfmTermiCOM
           OnEnter = cbSelectComPortEnter
         end
         object cbSendChar: TCheckBox
-          Align = Right
+          Align = Left
           Hint = #1062#1080#1082#1083#1080#1095#1077#1089#1082#1072#1103' '#1086#1090#1087#1088#1072#1074#1082#1072' '#1089#1080#1084#1074#1086#1083#1072' '#1074' '#1082#1086#1084' '#1087#1086#1088#1090
           Margins.Left = 2.000000000000000000
           Margins.Top = 3.000000000000000000
           Margins.Right = 2.000000000000000000
           Margins.Bottom = 3.000000000000000000
-          Position.X = 426.000000000000000000
+          Position.X = 421.000000000000000000
           Position.Y = 3.000000000000000000
           Size.Width = 87.000000000000000000
           Size.Height = 18.000000000000000000
@@ -435,12 +436,12 @@ object fmTermiCOM: TfmTermiCOM
         end
         object nbCharToSend: TNumberBox
           Touch.InteractiveGestures = [LongTap, DoubleTap]
-          Align = Right
+          Align = Left
           TabOrder = 4
           Cursor = crIBeam
           Max = 255.000000000000000000
           Value = 13.000000000000000000
-          Position.X = 515.000000000000000000
+          Position.X = 510.000000000000000000
           Position.Y = 3.000000000000000000
           HorzIncrement = 0.000000000000000000
           VertIncrement = 0.000000000000000000
@@ -451,11 +452,11 @@ object fmTermiCOM: TfmTermiCOM
           Size.PlatformDefault = False
         end
         object lbEvery: TLabel
-          Align = Right
+          Align = Left
           Margins.Left = 4.000000000000000000
           Margins.Top = 3.000000000000000000
           Margins.Bottom = 3.000000000000000000
-          Position.X = 553.000000000000000000
+          Position.X = 548.000000000000000000
           Position.Y = 3.000000000000000000
           Size.Width = 49.000000000000000000
           Size.Height = 18.000000000000000000
@@ -465,13 +466,13 @@ object fmTermiCOM: TfmTermiCOM
         end
         object nbRepeatTime: TNumberBox
           Touch.InteractiveGestures = [LongTap, DoubleTap]
-          Align = Right
+          Align = Left
           TabOrder = 6
           Cursor = crIBeam
           Min = 10.000000000000000000
           Max = 2000.000000000000000000
           Value = 500.000000000000000000
-          Position.X = 602.000000000000000000
+          Position.X = 597.000000000000000000
           Position.Y = 3.000000000000000000
           HorzIncrement = 0.000000000000000000
           VertIncrement = 0.000000000000000000
@@ -505,11 +506,42 @@ object fmTermiCOM: TfmTermiCOM
           Margins.Bottom = 3.000000000000000000
           Position.X = 365.000000000000000000
           Position.Y = 3.000000000000000000
-          Size.Width = 85.000000000000000000
+          Size.Width = 52.000000000000000000
           Size.Height = 18.000000000000000000
           Size.PlatformDefault = False
           TabOrder = 7
           Text = 'HEX'
+        end
+      end
+      object lyToolBar: TLayout
+        Align = Top
+        Position.Y = 24.000000000000000000
+        Size.Width = 707.000000000000000000
+        Size.Height = 25.000000000000000000
+        Size.PlatformDefault = False
+        TabOrder = 11
+        object Rectangle3: TRectangle
+          Align = Contents
+          Fill.Color = claWhitesmoke
+          Size.Width = 707.000000000000000000
+          Size.Height = 25.000000000000000000
+          Size.PlatformDefault = False
+        end
+        object btSave: TButton
+          Align = Left
+          Margins.Left = 4.000000000000000000
+          Margins.Top = 4.000000000000000000
+          Margins.Right = 4.000000000000000000
+          Margins.Bottom = 4.000000000000000000
+          Position.X = 4.000000000000000000
+          Position.Y = 4.000000000000000000
+          Size.Width = 72.000000000000000000
+          Size.Height = 17.000000000000000000
+          Size.PlatformDefault = False
+          TabOrder = 0
+          Text = #1057#1086#1093#1088#1072#1085#1080#1090#1100
+          TextSettings.Trimming = None
+          OnClick = btSaveClick
         end
       end
     end
@@ -519,7 +551,7 @@ object fmTermiCOM: TfmTermiCOM
         end>
       TextSettings.Trimming = None
       IsSelected = False
-      Size.Width = 79.000000000000000000
+      Size.Width = 80.000000000000000000
       Size.Height = 26.000000000000000000
       Size.PlatformDefault = False
       StyleLookup = ''
@@ -660,7 +692,7 @@ object fmTermiCOM: TfmTermiCOM
         Text = '0000000000ff'
         Position.X = 30.000000000000000000
         Position.Y = 171.000000000000000000
-        Size.Width = 690.000000000000000000
+        Size.Width = 757.000000000000000000
         Size.Height = 22.000000000000000000
         Size.PlatformDefault = False
       end
@@ -832,16 +864,28 @@ object fmTermiCOM: TfmTermiCOM
   object StatusBar1: TStatusBar
     Position.Y = 378.000000000000000000
     ShowSizeGrip = True
-    Size.Width = 720.000000000000000000
+    Size.Width = 787.000000000000000000
     Size.Height = 22.000000000000000000
     Size.PlatformDefault = False
     TabOrder = 10
     object lbStatus: TLabel
       Align = Client
-      Size.Width = 720.000000000000000000
+      Size.Width = 787.000000000000000000
       Size.Height = 22.000000000000000000
       Size.PlatformDefault = False
       TabOrder = 0
     end
+  end
+  object OpenDialog: TOpenDialog
+    DefaultExt = '*.txt'
+    Filter = '*.txt'
+    Left = 304
+    Top = 91
+  end
+  object SaveDialog: TSaveDialog
+    DefaultExt = '*.txt'
+    Filter = '*.txt|*.txt|*.log|*.log'
+    Left = 400
+    Top = 99
   end
 end
