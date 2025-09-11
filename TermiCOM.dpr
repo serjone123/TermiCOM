@@ -6,7 +6,8 @@ uses
   uTCmain in 'uTCmain.pas' {fmTermiCOM},
   ComPort in 'ComPort.pas',
   CircularBuffer in 'CircularBuffer.pas',
-  Core.JsonSettings in 'Core\Core.JsonSettings.pas';
+  Core.JsonSettings in 'Core\Core.JsonSettings.pas',
+  Common.Utils in 'Common.Utils.pas';
 
 {$R *.res}
 

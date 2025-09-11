@@ -24,6 +24,7 @@ uses
 , System.Diagnostics
 , CircularBuffer
 , Core.JsonSettings
+, Common.Utils
 , System.IOUtils
 , FMX.Menus, FMX.Layouts, FMX.TabControl, FMX.Ani, FMX.Objects
   ;
@@ -111,6 +112,8 @@ type
     Rectangle3: TRectangle;
     OpenDialog: TOpenDialog;
     SaveDialog: TSaveDialog;
+    tiAbout: TTabItem;
+    Memo2: TMemo;
     procedure cbSelectComPortEnter(Sender: TObject);
     procedure btOpenPortClick(Sender: TObject);
     procedure cbSelectComPortClosePopup(Sender: TObject);
@@ -135,6 +138,8 @@ type
     procedure Memo1ChangeTracking(Sender: TObject);
     procedure Memo1KeyDown(Sender: TObject; var Key: Word; var KeyChar: WideChar;
         Shift: TShiftState);
+    procedure Memo1MouseDown(Sender: TObject; Button: TMouseButton; Shift:
+        TShiftState; X, Y: Single);
     procedure tmSendCharTimer(Sender: TObject);
     procedure tmUpdateCOMDataTimer(Sender: TObject);
     procedure nbRepeatTimeChangeTracking(Sender: TObject);
@@ -277,6 +282,7 @@ var
 begin
   b:= Sender as TButton;
   SendStr(b.Text);
+
 end;
 
 procedure TfmTermiCOM.btSaveClick(Sender: TObject);
@@ -368,6 +374,8 @@ var
   i: integer;
   sComPort: string; //Порт при запуске программы
 begin
+  self.Caption:= 'TermiCOM '+FileVersion(Paramstr(0)) ;
+
   TabControl.TabIndex:=0;
   SS:=TStringStream.Create  ;
 
@@ -485,6 +493,8 @@ begin
   if (Shift = [ssCtrl]) and (Key=90) then SendBytes([$1A]);
   // Ctrl+V
   if (Shift = [ssCtrl]) and (Key=86) then SendBytes([$16]);
+  // Ctrl+U
+  if (Shift = [ssCtrl]) and (Key=85) then SendBytes([$15]);
 
 end;
 
@@ -500,9 +510,16 @@ end;
 procedure TfmTermiCOM.Memo1KeyDown(Sender: TObject; var Key: Word; var KeyChar:
     WideChar; Shift: TShiftState);
 begin
-  ceSendStr.SetFocus;
-  ceSendStr.Text:= ceSendStr.Text+ KeyChar;
-  ceSendStr.GoToTextEnd;
+//  ceSendStr.SetFocus;
+//  ceSendStr.Text:= ceSendStr.Text+ KeyChar;
+//  ceSendStr.GoToTextEnd;
+end;
+
+procedure TfmTermiCOM.Memo1MouseDown(Sender: TObject; Button: TMouseButton;
+    Shift: TShiftState; X, Y: Single);
+begin
+  if Button=TMouseButton.mbMiddle then ceSendStr.Text:= ceSendStr.Text+ Memo1.SelText;
+
 end;
 
 procedure TfmTermiCOM.nbRepeatTimeChangeTracking(Sender: TObject);
