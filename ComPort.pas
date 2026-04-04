@@ -25,29 +25,57 @@
 interface
 
 uses
-  SysUtils, Windows, Variants, Classes
+  SysUtils
+  , Windows
+  , Variants, Classes
 , CircularBuffer
 , System.Generics.Collections
+, HexByteStr
   ;
 
 type
   EComPortError = class(Exception);
 
-  TBaudRate = (br110 = CBR_110,
-               br300 = CBR_300,
-               br600 = CBR_600,
-               br1200 = CBR_1200,
-               br2400 = CBR_2400,
-               br4800 = CBR_4800,
-               br9600 = CBR_9600,
-               br14400 = CBR_14400,
-               br19200 = CBR_19200,
-               br38400 = CBR_38400,
-               br56000 = CBR_56000,
-               br57600 = CBR_57600,
-               br115200 = CBR_115200,
-               br128000 = CBR_128000,
-               br256000 = CBR_256000);
+  TBaudRate = (br110 = 110,
+               br300 = 300,
+               br600 = 600,
+               br1200 = 1200,
+               br2400 = 2400,
+               br4800 = 4800,
+               br9600 = 9600,
+               br14400 = 14400,
+               br19200 = 19200,
+               br38400 = 38400,
+               br56000 = 56000,
+               br57600 = 57600,
+               br115200 = $1C200,
+               br128000 = $1F400,
+               br256000 = $3E800);
+//  TBaudRate = (br110 = CBR_110,
+//               br300 = CBR_300,
+//               br600 = CBR_600,
+//               br1200 = CBR_1200,
+//               br2400 = CBR_2400,
+//               br4800 = CBR_4800,
+//               br9600 = CBR_9600,
+//               br14400 = CBR_14400,
+//               br19200 = CBR_19200,
+//               br38400 = CBR_38400,
+//               br56000 = CBR_56000,
+//               br57600 = CBR_57600,
+//               br115200 = CBR_115200,
+//               br128000 = CBR_128000,
+//               br256000 = CBR_256000);
+
+  TAutoAnswer = record
+    Req : TBytes;
+    Resp: TBytes;
+    constructor Create(AReq, AResp: TBytes ); overload;
+    constructor Create(AReq: string; AResp: TBytes ); overload;
+    constructor Create(AReq: TBytes; AResp: string); overload;
+    constructor Create(AReq, AResp: string ); overload;
+  end;
+
 
   TComPort = class;
 
@@ -64,12 +92,14 @@ type
   public
     constructor Create(ComPort: TComPort);
     destructor Destroy; override;
+    procedure AutoAnswer(Buf: TBytes; len: cardinal);
   end;
 
   {Reading event}
   TReadEventData = procedure(Sender: TObject; ReadBytes: array of Byte) of object;
   TOpenPortEvent = procedure(APortName: string) of object;
   TClosePortEvent = procedure(APortName: string) of object;
+  //TWriteProc = procedure (WriteBytes: array of Byte) of object;
 
   {Com port class}
   TComPort = class
@@ -83,6 +113,7 @@ type
     FClosePortEvent: TClosePortEvent;
     FReadThread: TReadThread;
     fDictionary : TDictionary<string,TProc>;
+    FAutoAnswer: TList<TAutoAnswer>;
     class function CheckPort(APortName:string):boolean;
   public
     //constructor Create(PortNumber: Cardinal; BaudRate: TBaudRate); overload;
@@ -96,6 +127,7 @@ type
     property OnOpen: TOpenPortEvent read FOpenPortEvent write FOpenPortEvent;
     property OnClose: TClosePortEvent read FClosePortEvent write FClosePortEvent;
     property PortName: String read FPortName;
+    property AutoAnswer: TList<TAutoAnswer> read FAutoAnswer ;
   end;
 
 implementation
@@ -121,10 +153,57 @@ begin
   inherited Destroy;
 end;
 
+function FindPattern(const Buffer, Pattern: TBytes; StartPos: Integer = 0): Integer;
+var
+  i, j: Integer;
+  BufferLen, PatternLen: Integer;
+begin
+  Result := -1;
+
+  // Получаем длины массивов
+  BufferLen := Length(Buffer);
+  PatternLen := Length(Pattern);
+
+  // Проверка на пустой образец
+  if PatternLen = 0 then
+  begin
+    Result := 0;
+    Exit;
+  end;
+
+  // Проверка корректности StartPos
+  if (StartPos < 0) or (StartPos >= BufferLen) then
+    Exit;
+
+  // Проверка, если образец длиннее доступной части буфера
+  if PatternLen > (BufferLen - StartPos) then
+    Exit;
+
+  // Поиск образца в буфере, начиная с указанной позиции
+  for i := StartPos to BufferLen - PatternLen do
+  begin
+    // Проверяем возможное совпадение
+    for j := 0 to PatternLen - 1 do
+    begin
+      if Buffer[i + j] <> Pattern[j] then
+        Break;
+
+      // Если дошли до конца образца - найдено совпадение
+      if j = PatternLen - 1 then
+      begin
+        Result := i;
+        Exit;
+      end;
+    end;
+  end;
+end;
+
+
 procedure TReadThread.Execute;
 var
   ComStat: TComStat;
   dwMask, dwError: DWORD;
+  DynArray: TBytes;
 begin
   FreeOnTerminate := True;
 
@@ -152,8 +231,27 @@ begin
       //Synchronize(DoRead);
       CB.WriteData(FBuf, FRead );
       Synchronize(DoRead);
+
+      // Установка размера динамического массива
+      SetLength(DynArray, FRead);
+
+      // Копирование данных
+      if FRead > 0 then
+        Move(FBuf[0], DynArray[0], FRead);
+      AutoAnswer(DynArray, FRead );
+
     end;
   end; {while}
+end;
+
+procedure TReadThread.AutoAnswer(Buf: TBytes; len: cardinal);
+var sample: TBytes;
+begin
+  //sample:= [ord('H')];
+  for var bts in FComPort.FAutoAnswer do
+    begin
+      if FindPattern(Buf, bts.Req)<>-1 then  FComPort.Write(bts.Resp+ [10])  ;
+    end;
 end;
 
 procedure TReadThread.DoRead;
@@ -225,6 +323,7 @@ begin
     CloseHandle(FPort);
     raise;
   end;
+  FAutoAnswer:= TList<TAutoAnswer>.Create;
 end;
 
 destructor TComPort.Destroy;
@@ -237,6 +336,8 @@ begin
 
     if Assigned(FClosePortEvent) then
       FClosePortEvent(self.FPortName)  ;
+
+   FAutoAnswer.Free;
   inherited Destroy;
 end;
 
@@ -283,6 +384,32 @@ begin
   if  (not WriteFile(FPort, WriteBytes, SizeOf(WriteBytes), dwWrite, @FOverWrite))
   and (GetLastError <> ERROR_IO_PENDING) then
     raise EComPortError.Create('Error writing port ' + PortName);
+end;
+
+{ TAutoAnswer }
+
+constructor TAutoAnswer.Create(AReq, AResp: TBytes);
+begin
+  self.Req:= AReq ;
+  self.Resp:= AResp ;
+end;
+
+constructor TAutoAnswer.Create(AReq, AResp: string);
+begin
+  self.Req := StringToBytes(AReq ) ;
+  self.Resp:= StringToBytes(AResp) ;
+end;
+
+constructor TAutoAnswer.Create(AReq: TBytes; AResp: string);
+begin
+  self.Req:= AReq ;
+  self.Resp:= StringToBytes(AResp) ;
+end;
+
+constructor TAutoAnswer.Create(AReq: string; AResp: TBytes);
+begin
+  self.Req := StringToBytes(AReq ) ;
+  self.Resp:= AResp ;
 end;
 
 end.

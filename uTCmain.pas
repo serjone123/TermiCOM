@@ -19,14 +19,23 @@ uses
   System.SysUtils, System.Types, System.UITypes, System.Classes, System.Variants,
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Dialogs,
   FMX.Controls.Presentation, FMX.Edit, FMX.ComboEdit, FMX.ListBox,
-  FMX.Memo.Types, FMX.ScrollBox, FMX.Memo, FMX.StdCtrls ,
-  Windows, ComPort, FMX.EditBox, FMX.NumberBox
+  FMX.Memo.Types, FMX.ScrollBox, FMX.Memo, FMX.StdCtrls
+{$IFDEF MSWINDOWS}
+,  Windows
+{$ENDIF}
+, ComPort, FMX.EditBox, FMX.NumberBox
 , System.Diagnostics
 , CircularBuffer
 , Core.JsonSettings
 , Common.Utils
 , System.IOUtils
-, FMX.Menus, FMX.Layouts, FMX.TabControl, FMX.Ani, FMX.Objects
+, FMX.Menus
+, FMX.Layouts
+, FMX.TabControl
+, FMX.Ani
+, FMX.Objects
+, FMX.RichEdit.Style
+, fmx.filter.effects
   ;
 
 type
@@ -114,6 +123,17 @@ type
     SaveDialog: TSaveDialog;
     tiAbout: TTabItem;
     Memo2: TMemo;
+    tiScript: TTabItem;
+    Memo3: TMemo;
+    StyleBook1: TStyleBook;
+    gbAutoanswer: TGroupBox;
+    lbAutoanswer: TListBox;
+    Edit1: TEdit;
+    ColorAnimation2: TColorAnimation;
+    Удалить: TButton;
+    Layout1: TLayout;
+    Button4: TButton;
+    Button5: TButton;
     procedure cbSelectComPortEnter(Sender: TObject);
     procedure btOpenPortClick(Sender: TObject);
     procedure cbSelectComPortClosePopup(Sender: TObject);
@@ -140,11 +160,13 @@ type
         Shift: TShiftState);
     procedure Memo1MouseDown(Sender: TObject; Button: TMouseButton; Shift:
         TShiftState; X, Y: Single);
+    procedure Memo1PresentationNameChoosing(Sender: TObject; var PresenterName:
+        string);
     procedure tmSendCharTimer(Sender: TObject);
     procedure tmUpdateCOMDataTimer(Sender: TObject);
     procedure nbRepeatTimeChangeTracking(Sender: TObject);
   private
-    function selectBaud:DWORD;
+    function selectBaud:cardinal;
     //procedure OnRead(Sender: TObject; ReadBytes: array of Byte);
     procedure OnReadEvent(Sender: TObject) ;
     procedure OnClose(APortName: string) ;
@@ -162,6 +184,9 @@ var
   isChanged: boolean;
   Settings: TJsonSettings;
 implementation
+
+uses
+  FMX.BehaviorManager;
 
 {$R *.fmx}
 
@@ -244,6 +269,7 @@ end;
 procedure TfmTermiCOM.btOpenPortClick(Sender: TObject);
 var
   PortName: string;
+  i: integer;
 begin
   if cbSelectComPort.ItemIndex<>-1 then
     PortName:= cbSelectComPort.Items[cbSelectComPort.ItemIndex]
@@ -266,12 +292,19 @@ begin
     GComPort:=TComPort.Create(PortName, selectBaud) ;
     GComPort.OnRead:= OnReadEvent;
     GComPort.OnClose:= OnClose;
+
+
+    for I := 0 to lbAutoanswer.Count-1 do
+      begin
+        GComPort.AutoAnswer.Add(TAutoAnswer.Create(lbAutoanswer.Items.Names[i], lbAutoanswer.Items.ValueFromIndex[i])) ;
+      end;
+
     btOpenPort.Text:= 'Закрыть';
   except
     on e: Exception do
       memo1.Lines.Add(e.ToString)
     end;
- lbStatus.Text:= 'Подключен ' + PortName+ ' На скорости '+ selectBaud.ToString;
+  lbStatus.Text:= 'Подключен ' + PortName+ ' На скорости '+ selectBaud.ToString;
  // GComPort.
 
 end;
@@ -374,6 +407,14 @@ var
   i: integer;
   sComPort: string; //Порт при запуске программы
 begin
+  Memo1.ScrollAnimation := TBehaviorBoolean.True;
+  // Setting the default syntax and fonts
+  if Memo1.Presentation is TRichEditStyled then
+  begin
+    TRichEditStyled(Memo1.Presentation).SetCodeSyntaxName('bootlogdark', Memo1.Font, Memo1.FontColor);
+    TRichEditStyled(Memo1.Presentation).ErrorLine := 10;
+  end;
+
   self.Caption:= 'TermiCOM '+FileVersion(Paramstr(0)) ;
 
   TabControl.TabIndex:=0;
@@ -522,6 +563,12 @@ begin
 
 end;
 
+procedure TfmTermiCOM.Memo1PresentationNameChoosing(Sender: TObject; var
+    PresenterName: string);
+begin
+  PresenterName := 'RichEditStyled';
+end;
+
 procedure TfmTermiCOM.nbRepeatTimeChangeTracking(Sender: TObject);
 begin
   tmSendChar.Interval := trunc(nbRepeatTime.Value);
@@ -543,9 +590,9 @@ end;
 
 
 
-function TfmTermiCOM.selectBaud: DWORD;
+function TfmTermiCOM.selectBaud: cardinal;
 var
-  BaudRate:Dword;
+  BaudRate:cardinal;
 begin
   result:= 115200;
   try
