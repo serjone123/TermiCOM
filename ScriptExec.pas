@@ -1,217 +1,248 @@
 unit ScriptExec;
 
+{ Модуль для компиляции и выполнения скриптов Lape с поддержкой автоответа.
+  Скрипт должен использовать глобальные переменные InputData и OutputData.
+  При вызове ExecuteHandler(Input) в InputData помещается входная строка,
+  выполняется основной блок скрипта, и результат берётся из OutputData. }
+
 interface
 
 uses
-  lptypes, lpcompiler, lpparser, lpvartypes, lputils, lpinterpreter
-, Winapi.Windows, System.SysUtils, System.Classes
-
-, lpmessages
-//, Core.Main
-//, Core.Common //  MSecToStr
-  ;
+  lptypes, lpcompiler, lpparser, lpvartypes, lputils, lpinterpreter,
+  Winapi.Windows, System.SysUtils, System.Classes,
+  lpmessages;
 
 type
-  TTestResult = (TGOOD, TNVGOOD, TBAD, TSTOPPED, TMAINTENANSE, TERROR);
-  TOnErrScriptCompile = procedure(ACol, ALine: cardinal; ErrMsg: string)of object;
+
+  // Обработчик ошибки компиляции
+  TOnErrScriptCompile = procedure(ACol, ALine: cardinal; ErrMsg: string) of object;
+
+  // Колбэки для работы с COM-портом (устанавливаются извне)
+  TSendDataProc = procedure(const Data: string) of object;
+  TGetDataFunc = function: string of object;
 
   TSScript = class
   private
-    //fScriptOk:boolean;
-    fScriptResult: TTestResult;
-    fOnCompileError: TOnErrScriptCompile ;
-    fCompiler: TLapeCompiler;
-    fCodeRunner : TLapeCodeRunner;
-    fOutMessage : string;
+    fScript: string;
 
-    //fOnErrScriptCompile : TOnErrScriptCompile ;
+    fCompiler: TLapeCompiler;
+    fCodeRunner: TLapeCodeRunner;
+    fScriptCompiled: Boolean;
+
+    // Глобальные переменные для обмена данными со скриптом
+    fInputData: string;
+    fOutputData: string;
+
+    // Колбэки для отправки/получения данных
+    FSendProc: TSendDataProc;
+    FGetFunc: TGetDataFunc;
+
+//    fScriptResult: TTestResult;
+    fOnCompileError: TOnErrScriptCompile;
+    fOutMessage: string;
+
+    FOnLog       : TGetStrProc;
+
+    // Внутренние методы, которые будут зарегистрированы в скрипте
+    procedure SendData(const Data: string);
+    function GetData: string;
+    procedure SetScript(const Value: string);
+
+    procedure Log(const S: string);
   public
     constructor Create;
-    destructor Destroy;  override;
+    destructor Destroy; override;
 
-    //property ScriptOk: boolean read fScriptOk write fScriptOk;
-    property ScriptResult: TTestResult read fScriptResult write fScriptResult;
-    //procedure SetScriptResult(const Value: TTestResult; const Msg: string = '');
-    property OnCompileError: TOnErrScriptCompile read fOnCompileError write fOnCompileError;
-    //function Compile
-    procedure AGM(Met: string; proc: pointer);
-    function RunScr(AScript: string; DoExec: boolean=true): TTestResult;
+    // Компиляция скрипта (один раз)
+    function Compile(const AScript: string): Boolean;
+
+    // Выполнение обработчика с передачей входной строки и возвратом результата
+    function ExecuteHandler(const Input: string): string;
+
+    // Остановка выполнения (если скрипт выполняется долго)
     procedure Stop;
+
+    // Метод для добавления произвольных глобальных функций (для расширения)
+    procedure AGM(Met: string; proc: pointer);
+
+    // Свойства для установки колбэков
+    property OnSendData: TSendDataProc read FSendProc write FSendProc;
+    property OnGetData: TGetDataFunc read FGetFunc write FGetFunc;
+
+//    property ScriptResult: TTestResult read fScriptResult write fScriptResult;
     property OutMessage: string read fOutMessage write fOutMessage;
+    property OnCompileError: TOnErrScriptCompile read fOnCompileError write fOnCompileError;
+    property Script: string read fScript write SetScript;
+
+    property OnLog       : TGetStrProc read FOnLog write FOnLog;
   end;
+
 implementation
 
+// === Системные процедуры Write/WriteLn (можно переопределить для вывода в лог) ===
 procedure _Write(const Params: PParamArray); {$IFDEF Lape_CDECL}cdecl;{$ENDIF}
 begin
- // with TfmLapeTest(Params^[0]) do
-    //MCore.LogOut(PlpString(Params^[1])^);
+  // Здесь можно реализовать вывод в лог
 end;
 
 procedure _WriteLn(const Params: PParamArray); {$IFDEF Lape_CDECL}cdecl;{$ENDIF}
 begin
-//    var s:= PlpString(Params^[1])^;
-//
-//    MCore.LogOut(s);
+  // Аналогично
 end;
 
 { TSScript }
 
 constructor TSScript.Create;
 begin
-
+  fCompiler := nil;
+  fCodeRunner := nil;
+  fScriptCompiled := False;
+  fInputData := '';
+  fOutputData := '';
+//  fScriptResult := TBAD;
+  FSendProc := nil;
+  FGetFunc := nil;
+  fOnCompileError := nil;
+  fOutMessage := '';
 end;
 
 destructor TSScript.Destroy;
 begin
-
+  FreeAndNil(fCodeRunner);
+  FreeAndNil(fCompiler);
   inherited;
 end;
 
-procedure TSScript.AGM(Met: string; proc: pointer);
+// === Внутренние методы, вызываемые из скрипта ===
+procedure TSScript.SendData(const Data: string);
 begin
-  fCompiler.addGlobalMethod(Met, proc, nil);
+  if Assigned(FSendProc) then
+    FSendProc(Data);
 end;
 
-function TSScript.RunScr(AScript: string; DoExec: boolean=true):TTestResult;
-var
-  T: UInt64;
-  Parser   : TLapeTokenizerBase;
+procedure TSScript.SetScript(const Value: string);
 begin
-  fCompiler := nil;
-  result:= TBAD;
+  if Compile(Value) then
+  fScript := Value;
+end;
+
+function TSScript.GetData: string;
+begin
+  if Assigned(FGetFunc) then
+    Result := FGetFunc()
+  else
+    Result := '';
+end;
+
+procedure TSScript.Log(const S: string);
+begin
+  if assigned(FOnLog) then
+    FOnLog(s);
+end;
+
+// === Компиляция скрипта ===
+function TSScript.Compile(const AScript: string): Boolean;
+var
+  M: TMethod;
+begin
+  Result := False;
+  // Освобождаем предыдущие объекты
+  FreeAndNil(fCodeRunner);
+  FreeAndNil(fCompiler);
+
+  fCompiler := TLapeCompiler.Create(TLapeTokenizerString.Create(AScript));
   try
-    //MCore.SScript.OutMessage:='';
+    // Регистрируем глобальные переменные для обмена данными
+    fCompiler.addGlobalVar('string', @fInputData, 'InputData');
+    fCompiler.addGlobalVar('string', @fOutputData, 'OutputData');
 
-    fCompiler := TLapeCompiler.Create(TLapeTokenizerString.Create(AScript));
-
-    //Compiler.OnHint
-
+    // Регистрируем системные Write/WriteLn
     fCompiler.addGlobalMethod('procedure _Write(s: String); override;', @_Write, nil);
     fCompiler.addGlobalMethod('procedure _WriteLn; override;', @_WriteLn, nil);
 
-//    AGM('function CheckVar(Addr, Res: UInt32):boolean; overload;' , @_CheckReg);
-//    AGM('function CheckVar(VarName: string; Res: UInt32):boolean; overload;', @_CheckVar);
-//    AGM('function GetVaR(Addr: UInt32): UInt32 ; overload;', @_GetVal);
-//    AGM('function GetVaR(AName: string) : UInt32 ; overload;', @_GetVaR);
-//    AGM('function GetCNTRDN : UInt32 ; ', @GetCNTRDN);
-//    AGM('procedure CheckCNTRDN(Max: UInt32) ; ', @CheckCNTRDN);
-//    AGM('procedure CntInc;', @CntInc);
-//    AGM('procedure Conf(value, param: string);', @Conf);
-//    AGM('procedure HBP(value, param: string); overload;', @HBP);
-//    AGM('procedure SBP(value, param: string); overload;', @SBP);
-//    AGM('procedure HBP(value: string; param: UInt32); overload;', @HBPInt);
-//    AGM('procedure SBP(value: string; param: UInt32); overload;', @SBPInt);
-//    AGM('procedure JTAGSpeed(value: UInt32);', @JTAGSpeed);
-//    AGM('procedure LoadBin(AName: string; Addr: UInt32);', @LoadBin);
-//    AGM('procedure LoadElf(AName: string);', @LoadElf);
-//    AGM('procedure LoadFile(AName: string; Addr: UInt32);', @LoadFile);
-//    AGM('procedure SaveFile(AName: string; Addr, size: UInt32); overload;', @SaveFileAddr);
-//    AGM('procedure SaveFile(AName: string; VarName: string; size: UInt32); overload;', @SaveFileVar);
-//    AGM('procedure SaveBin(AName: string; Addr, size: UInt32); overload;', @SaveBinAddr);
-//    AGM('procedure SaveBin(AName: string; VarName: string; size: UInt32); overload;', @SaveBinVar);
-//    AGM('function MCMD(const s: string):boolean;', @MCMD);
-//    AGM('procedure _Sleep(ATime: UInt32);', @MySleep);
-//    AGM('function RD(count: UInt32): string;', @RD);
-//    AGM('procedure WR(s: string);', @WR);
-//    AGM('procedure Reset;', @Reset);
-//    AGM('function RunApp(Timeout: UInt32=0): boolean ;', @RunApp);
-//    AGM('procedure SelCore(CoreName: string);', @SelCore);
-//    AGM('procedure SetTimeout(Timeout: UInt32=0);', @SetTimeout);
-//    AGM('procedure SetVar(Addr, value: UInt32); overload;', @SetVal);
-//    AGM('procedure SetVar(param: string; value: UInt32); overload;', @SetVar);
-//    AGM('function TestMem(Addr, size: UInt32): boolean ;', @TestMem);
-//    AGM('procedure TestStart(s: string);', @TestStart);
-//    AGM('procedure TestFinish(res: boolean);', @TestFinish);
-//    AGM('procedure UKFOUT(Chan, value: UInt32);', @UKFOUT);
-//    AGM('procedure UKFSetI(Chan, value: UInt32);', @UKFSetI);
-//    AGM('procedure UKFSetU(Chan, value: UInt32);', @UKFSetU);
-//    AGM('procedure ONOUT(value: UInt32);', @UKFONOUT);
-//    AGM('procedure EndTest(AResult: boolean); overload;', @EndTest);
-//    AGM('procedure EndTest(Msg: string); overload;', @EndTestMsg);
-//    AGM('procedure EndTestErr(Msg: string=''''); overload;', @EndTestErr);
-//    AGM('procedure MsgOut(Msg: string); ', @MsgOut);
-//    AGM('procedure SetChipQuality(Quality: UInt32);', @SetChipQuality);
-//
-//    AGM('procedure Step(N: UInt32=0);', @Step);
-//    AGM('procedure Msg(msg: string; Color: UInt64=$FFFFFFFF; vIsChecked:boolean=false);', @Msg);
-//    AGM('procedure Log(msg: string);', @Log);
-//    AGM('function FileCompare(AFile1, AFile2: string):boolean;', @FileCompare);
-//    AGM('function ConnectUKF:boolean;', @ConnectUKF );
-//    AGM('function StartMDB:boolean;', @StartMDB );
-//    AGM('function StopMDB:boolean;', @StopMDB );
-    //Compiler.addGlobalMethod('function GetVal(Addr: UInt32): UInt32 ; overload;', @GetVal, nil);
+    // Регистрируем наши методы как методы объекта (с передачей Self)
+    M.Code := @TSScript.SendData;
+    M.Data := Self;
+    fCompiler.addGlobalMethod('procedure SendData(Data: string);', M);
 
+    M.Code := @TSScript.GetData;
+    M.Data := Self;
+    fCompiler.addGlobalMethod('function GetData: string;', M);
+
+    // Стандартная инициализация Lape
     InitializePascalScriptBasics(fCompiler, [psiTypeAlias]);
     ExposeGlobals(fCompiler);
 
-    try
-      T := GetTickCount64();
-      if fCompiler.Compile() then
-        begin
-          //MCore.LogOut('RunScr TGOOD: Compiling Time: ' + IntToStr(GetTickCount64() - T) + 'ms.') ;
-          ScriptResult:= TGOOD;
-          //result:= TGOOD;
-        end
-      else
-        begin
-          //MCore.LogOut('Compiling failed', LUSER);
-        end;
-    except
-      on E: Exception do
+    // Компилируем
+    if fCompiler.Compile() then
+    begin
+      fCodeRunner := TLapeCodeRunner.Create(fCompiler.Emitter);
+      fScriptCompiled := True;
+      Result := True;
+    end
+    else
+    begin
+      fScriptCompiled := False;
+      // Ошибка компиляции – можно попробовать извлечь информацию через исключение,
+      // но компилятор не выбрасывает исключение при неудаче, поэтому обрабатываем через except ниже
+    end;
+  except
+    on E: Exception do
+    begin
+      fScriptCompiled := False;
+      if E is lpException then
       begin
-        ScriptResult:= TBAD;
-        //MCore.LogOut('RunScr: TBAD', LUSER);
-        if E.ClassType = lpException then
-          begin
-            if assigned(fOnCompileError) then
-
-            with e as lpException do
-              begin
-                fOnCompileError(DocPos.Col, DocPos.Line, Error);
-              end;
-
-          end
-        else
-          begin
-            //MCore.LogOut('Compilation error: "' + E.Message + '"', LUSER);
-          end;
-
-        Exit;
+        if Assigned(fOnCompileError) then
+          with lpException(E) do
+            fOnCompileError(DocPos.Col, DocPos.Line, Error);
+      end
+      else
+      begin
+        // Можно передать общее сообщение
+        if Assigned(fOnCompileError) then
+          fOnCompileError(0, 0, E.Message);
       end;
     end;
-    if DoExec then
-      try
-        T := GetTickCount64();
-
-        fCodeRunner:= TLapeCodeRunner.Create(fCompiler.Emitter)  ;
-        try
-          fCodeRunner.Run(0, 0);
-        finally
-          fCodeRunner.Free();
-        end;
-        //MCore.LogOut('Running Time: ' + IntToStr(GetTickCount64() - T) + 'ms.');
-      except
-        on E: Exception do
-          begin
-            //MCore.LogOut('RunScr TBad ошибка при выполнении скрипта: '+E.Message);
-            ScriptResult:= TBad;
-          end;
-
-      end;
-
-  finally
-
-    result:= ScriptResult;
-    if (fCompiler <> nil) then
-      fCompiler.Free();
-
   end;
 end;
 
+// === Выполнение обработчика с передачей входных данных ===
+function TSScript.ExecuteHandler(const Input: string): string;
+begin
+  Result := '';
+  if not fScriptCompiled or (fCodeRunner = nil) then
+    raise Exception.Create('Script not compiled. Call Compile first.');
+
+  // Передаём данные в скрипт через глобальные переменные
+  fInputData := Input;
+  fOutputData := '';   // очищаем результат
+
+  try
+    // Запускаем выполнение основного блока скрипта
+    fCodeRunner.Run(0, 0);
+    Result := fOutputData;
+  except
+    on E: Exception do
+    begin
+      // Можно залогировать ошибку, например, через fOutMessage
+      fOutMessage := 'Script execution error: ' + E.Message;
+      Result := ''; // или оставляем пустым
+    end;
+  end;
+end;
+
+// === Остановка выполнения (если поддерживается) ===
 procedure TSScript.Stop;
 begin
-  if fCodeRunner<>nil then
-   fCodeRunner.Stop;
+  if Assigned(fCodeRunner) then
+    fCodeRunner.Stop;
+end;
+
+// === Добавление произвольной глобальной функции ===
+procedure TSScript.AGM(Met: string; proc: pointer);
+begin
+  if Assigned(fCompiler) then
+    fCompiler.addGlobalMethod(Met, proc, nil);
 end;
 
 end.

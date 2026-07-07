@@ -37,6 +37,7 @@ type
     procedure SetValue(const AName: string; AValue: Double); overload;
 
     function GetValue(const AName: string; Default: Integer): Integer; overload;
+    function GetValue(const AName: string; Default: single): single; overload;
     function GetValue(const AName: string; Default: Boolean): Boolean; overload;
     function GetValue(const AName: string; const Default: string): string; overload;
     function GetValue(const AName: string; Default: Double): Double; overload;
@@ -161,6 +162,18 @@ begin
     Result := TJSONNumber(Pair.JsonValue).AsDouble
   else
     Result := Default;
+end;
+
+function TJsonSettings.GetValue(const AName: string; Default: single): single;
+var
+  Pair: TJSONPair;
+begin
+  Pair := FJsonObject.Get(AName);
+  if Assigned(Pair) and (Pair.JsonValue is TJSONNumber) then
+    Result := TJSONNumber(Pair.JsonValue).AsDouble
+  else
+    Result := Default;
+
 end;
 
 // Дополнительные методы

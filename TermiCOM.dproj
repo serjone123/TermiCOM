@@ -181,6 +181,7 @@
         <AppDPIAwarenessMode>PerMonitorV2</AppDPIAwarenessMode>
         <VerInfo_IncludeVerInfo>true</VerInfo_IncludeVerInfo>
         <VerInfo_Locale>1033</VerInfo_Locale>
+        <DCC_UnitSearchPath>lib\lape;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_1_Win64)'!=''">
         <AppDPIAwarenessMode>PerMonitorV2</AppDPIAwarenessMode>
@@ -198,9 +199,11 @@
         <Icon_MainIcon>ico\CR23RR_9.ico</Icon_MainIcon>
         <UWP_DelphiLogo44>ico\CR23RR~9.PNG</UWP_DelphiLogo44>
         <UWP_DelphiLogo150>ico\CR23RR~9.PNG</UWP_DelphiLogo150>
-        <VerInfo_Release>2</VerInfo_Release>
-        <VerInfo_Keys>CompanyName=;FileDescription=$(MSBuildProjectName);FileVersion=1.0.2.0;InternalName=;LegalCopyright=;LegalTrademarks=;OriginalFilename=;ProgramID=com.embarcadero.$(MSBuildProjectName);ProductName=$(MSBuildProjectName);ProductVersion=1.0.2.0;Comments=</VerInfo_Keys>
+        <VerInfo_Release>4</VerInfo_Release>
+        <VerInfo_Keys>CompanyName=;FileDescription=$(MSBuildProjectName);FileVersion=1.0.4.3;InternalName=;LegalCopyright=;LegalTrademarks=;OriginalFilename=;ProgramID=com.embarcadero.$(MSBuildProjectName);ProductName=$(MSBuildProjectName);ProductVersion=1.0.2.0;Comments=</VerInfo_Keys>
         <DCC_UnitSearchPath>lib\lape;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <VerInfo_Build>3</VerInfo_Build>
+        <VerInfo_AutoIncVersion>true</VerInfo_AutoIncVersion>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_2_Win64)'!=''">
         <AppDPIAwarenessMode>PerMonitorV2</AppDPIAwarenessMode>
@@ -228,6 +231,10 @@
         <DCCReference Include="lib\ColorMemo\Syntax.Code.pas"/>
         <DCCReference Include="lib\ColorMemo\Syntax.Code.Pascal.pas"/>
         <DCCReference Include="lib\ColorMemo\Syntax.Code.BootLogLight.pas"/>
+        <DCCReference Include="Core\COMPortsList.pas"/>
+        <DCCReference Include="Core\Core.CommandHistory.pas"/>
+        <DCCReference Include="lib\ColorMemo\Syntax.Code.Ansi.pas"/>
+        <DCCReference Include="Core\Core.FileManager.pas"/>
         <None Include="README.md"/>
         <None Include="lib\ColorMemo\LICENSE"/>
         <BuildConfiguration Include="Base">
@@ -251,7 +258,6 @@
                     <Source Name="MainSource">TermiCOM.dpr</Source>
                 </Source>
                 <Excluded_Packages>
-                    <Excluded_Packages Name="G:\_libs\pascalscript-master\Dcu\D29\win32\PascalScript_Core_D29.bpl">RemObjects Pascal Script - Core Package</Excluded_Packages>
                     <Excluded_Packages Name="$(BDSBIN)\dcloffice2k290.bpl">Microsoft Office 2000 Sample Automation Server Wrapper Components</Excluded_Packages>
                     <Excluded_Packages Name="$(BDSBIN)\dclofficexp290.bpl">Microsoft Office XP Sample Automation Server Wrapper Components</Excluded_Packages>
                 </Excluded_Packages>
@@ -300,6 +306,12 @@
                     <Platform Name="Win32">
                         <RemoteDir>Assets\</RemoteDir>
                         <RemoteName>Logo44x44.png</RemoteName>
+                        <Overwrite>true</Overwrite>
+                    </Platform>
+                </DeployFile>
+                <DeployFile LocalName="lib\ColorMemo\LICENSE" Configuration="Debug" Class="ProjectFile">
+                    <Platform Name="Win32">
+                        <RemoteDir>.\</RemoteDir>
                         <Overwrite>true</Overwrite>
                     </Platform>
                 </DeployFile>

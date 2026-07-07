@@ -12,10 +12,38 @@ type
   function HexStrToArray(AHexStr: string):TBytes;
   function DigitFilter(AInput: string):string;
   function StringToBytes(const S: string; Encoding: TEncoding = nil): TBytes;
+  function BytesToHexStr(const Bytes: TBytes): string;
 const
   Digits = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'
                                                             , 'a', 'b', 'c', 'd', 'e', 'f'];
 implementation
+
+function BytesToHexStr(const Bytes: TBytes): string;
+var
+  i, ln: Integer;
+
+begin
+  Result := '';
+  ln:=0;
+  for i := 0 to High(Bytes) do
+    begin
+      inc(ln);
+      Result := Result + IntToHex(Bytes[i], 2) + ' ';
+      if ln=8 then
+        begin
+          Result:=Result+': ';
+
+        end;
+      if ln> 15 then
+        begin
+          Result:=Result+sLineBreak;
+          ln:=0;
+        end;
+
+    end;
+  if Result <> '' then
+    SetLength(Result, Length(Result) - 1); // убираем последний пробел
+end;
 
 function BytesToASCII(Bytes:TBytes; OutLength: integer = 0; NoPrintSym:TNoPrintSym=AsDot): string;
 var

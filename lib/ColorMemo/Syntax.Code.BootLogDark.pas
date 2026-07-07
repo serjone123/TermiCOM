@@ -73,7 +73,7 @@ begin
   var KeyWord: TKeyWord;
   FKeyWords := TKeyWords.Create;
 
-  // Ключевые слова загрузки
+//   Ключевые слова загрузки
   KeyWord := TKeyWord.Create;
   KeyWord.Word := BootKeyWords;
   KeyWord.Color := $FF638FCF;  // синий

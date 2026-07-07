@@ -18,7 +18,11 @@ uses
   Syntax.Code.BootLogDark in 'lib\ColorMemo\Syntax.Code.BootLogDark.pas',
   Syntax.Code in 'lib\ColorMemo\Syntax.Code.pas',
   Syntax.Code.Pascal in 'lib\ColorMemo\Syntax.Code.Pascal.pas',
-  Syntax.Code.BootLogLight in 'lib\ColorMemo\Syntax.Code.BootLogLight.pas';
+  Syntax.Code.BootLogLight in 'lib\ColorMemo\Syntax.Code.BootLogLight.pas',
+  COMPortsList in 'Core\COMPortsList.pas',
+  Core.CommandHistory in 'Core\Core.CommandHistory.pas',
+  Syntax.Code.Ansi in 'lib\ColorMemo\Syntax.Code.Ansi.pas',
+  Core.FileManager in 'Core\Core.FileManager.pas';
 
 {$R *.res}
 
