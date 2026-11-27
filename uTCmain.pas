@@ -359,16 +359,11 @@ begin
   Result := ScriptSubDir + PathDelim + AFileName;
 end;
 
+// В списке показываем только имя файла: так пункт меню однозначно
+// соответствует файлу на диске и не нужно поддерживать таблицу подписей.
 function ScriptDisplayName(const AFileName: string): string;
 begin
-  if SameText(AFileName, UserScriptFileName) then
-    Result := 'Мой рабочий скрипт'
-  else if SameText(AFileName, ExampleEchoFileName) then
-    Result := 'Пример: эхо и меню'
-  else if SameText(AFileName, ExampleTelemetryFileName) then
-    Result := 'Пример: телеметрия'
-  else
-    Result := ChangeFileExt(ExtractFileName(AFileName), '');
+  Result := ExtractFileName(AFileName);
 end;
 
 // Подпись источника ошибки: функция + класс исключения + сообщение.
@@ -659,7 +654,7 @@ end;
 
 procedure TfmTermiCOM.RefreshScriptList;
 var
-  Dir, Path, Name, SortKey: string;
+  Dir, Path, Name: string;
   Sorted: TStringList;
 begin
   FScriptFiles.Clear;
@@ -677,23 +672,15 @@ begin
     for Path in TDirectory.GetFiles(Dir, '*.pas') do
     begin
       Name := ExtractFileName(Path);
-      if SameText(Name, UserScriptFileName) then
-        SortKey := '0_' + Name
-      else if SameText(Name, ExampleEchoFileName) then
-        SortKey := '1_' + Name
-      else if SameText(Name, ExampleTelemetryFileName) then
-        SortKey := '2_' + Name
-      else
-        SortKey := '9_' + Name;
-      Sorted.Add(SortKey);
+      if Name <> '' then
+        Sorted.Add(Name);
     end;
 
     cbScript.Items.BeginUpdate;
     try
       cbScript.Items.Clear;
-      for SortKey in Sorted do
+      for Name in Sorted do
       begin
-        Name := Copy(SortKey, 3, MaxInt);
         FScriptFiles.Add(Name);
         cbScript.Items.Add(ScriptDisplayName(Name));
       end;
