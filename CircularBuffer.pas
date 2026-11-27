@@ -150,7 +150,12 @@ end;
 
 function TCircularBuffer.GetAvailableSpace: Integer;
 begin
-  Result := FBufferSize;
+  FCriticalSection.Enter;
+  try
+    Result := FBufferSize - FCount;
+  finally
+    FCriticalSection.Leave;
+  end;
 end;
 
 function TCircularBuffer.GetAvailableBlocks: Integer;
@@ -316,7 +321,7 @@ var
 begin
   Result := False;
   BytesRead := 0;
-  MaxRead := Length(Data) * SizeOf(Char); // приблизительно, но лучше использовать отдельный буфер
+  MaxRead := Length(Data) * SizeOf(AnsiChar); // данные в буфере хранятся как ANSI-байты
   if MaxRead <= 0 then
     Exit;
 
@@ -339,7 +344,6 @@ end;
 
 function TCircularBuffer.ReadBlock(var Data: string): Boolean;
 var
-  BytesRead: Integer;
   TempData: TBytes;
 begin
   SetLength(TempData, FBlockSize);
@@ -355,11 +359,14 @@ var
   TempBytes: TBytes;
 begin
   Result := '';
-  if (FCount = 0) or (Length <= 0) then
+  if Length <= 0 then
     Exit;
 
   FCriticalSection.Enter;
   try
+    if FCount = 0 then
+      Exit;
+
     // Корректируем начальную позицию относительно FReadPosition
     ActualStart := (FReadPosition + StartPos) mod FBufferSize;
     BytesToRead := Min(Length, FCount - StartPos);
@@ -466,10 +473,9 @@ const
   ChunkSize = 4096; // Размер буфера для чтения (4 КБ - оптимально для кэша процессора)
 var
   TotalBytes, BytesToRead, FirstPart, SecondPart: Integer;
-  ReadPtr, WritePtr: Int64;
   DestP: PChar;
   Chunk: array[0..ChunkSize - 1] of Byte;
-  BytesInChunk, i: Integer;
+  BytesInChunk, i, ProcessedBytes: Integer;
 begin
   FCriticalSection.Enter;
   try
@@ -478,9 +484,10 @@ begin
       Exit('');
 
     // Выделяем память под строку ровно 1 раз
-    // Если пробел в конце НЕ нужен: длина = (Кол-во байт * 3) - 1
+    // Длина = 2 hex-цифры на байт + пробел между байтами
     SetLength(Result, (TotalBytes * 3) - 1);
     DestP := PChar(Result);
+    ProcessedBytes := 0;
 
     // Определяем объемы для двух частей циклического буфера
     if FReadPosition + TotalBytes <= FBufferSize then
@@ -510,7 +517,11 @@ begin
       begin
         DestP^ := HexDigits[Chunk[i] shr 4]; Inc(DestP);
         DestP^ := HexDigits[Chunk[i] and $0F]; Inc(DestP);
-        DestP^ := ' '; Inc(DestP); // Пишем пробел
+        Inc(ProcessedBytes);
+        if ProcessedBytes < TotalBytes then
+        begin
+          DestP^ := ' '; Inc(DestP); // Пробел только между байтами
+        end;
       end;
 
       Dec(BytesToRead, BytesInChunk);
@@ -533,22 +544,19 @@ begin
         begin
           DestP^ := HexDigits[Chunk[i] shr 4]; Inc(DestP);
           DestP^ := HexDigits[Chunk[i] and $0F]; Inc(DestP);
-          DestP^ := ' '; Inc(DestP);
+          Inc(ProcessedBytes);
+          if ProcessedBytes < TotalBytes then
+          begin
+            DestP^ := ' '; Inc(DestP);
+          end;
         end;
 
         Dec(BytesToRead, BytesInChunk);
       end;
     end;
 
-    // Убираем самый последний лишний пробел, который записался на последнем шаге
-    // Мы просто затираем его нулевым символом, Delphi корректно это воспринимает,
-    // так как длина строки уже жестко задана в SetLength(Result, TotalBytes * 3 - 1)
-    if TotalBytes > 0 then
-    begin
-      // DestP сейчас указывает на символ ПОСЛЕ последнего пробела. Сдвигаемся назад.
-      Dec(DestP);
-      DestP^ := #0;
-    end;
+    // Записано ровно (TotalBytes * 3) - 1 символов: никакого лишнего
+    // пробела и нулевого символа внутри строки нет.
 
   finally
     FCriticalSection.Leave;

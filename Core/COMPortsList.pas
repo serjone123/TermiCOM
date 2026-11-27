@@ -8,7 +8,7 @@ uses
   System.RegularExpressions,
   System.Generics.Defaults,
   System.Generics.Collections,
-  Winapi.Windows;
+  Winapi.Windows, System.Win.Registry;
 
 type
   /// <summary>
@@ -30,13 +30,17 @@ type
     class var FPorts: TList<TComPortInfo>;
 
     // ¬нутренние вспомогательные методы
-    class function ExtractPortName(const AFriendlyName: string): string;
-    class function ExtractDeviceName(const AFriendlyName: string): string;
+    class function ReadPortNameFromRegistry(const AInstanceId: string): string;
     class function CheckPortBusy(const APortName: string): Boolean;
 
     class constructor Create;
     class destructor Destroy;
   public
+    // Pure parsing helpers (public for tests)
+    class function ExtractPortName(const AFriendlyName: string): string;
+    class function ExtractDeviceName(const AFriendlyName: string): string;
+    class function TrailingNumber(const APortName: string): Integer;
+
     /// <summary> ќбновл€ет внутренний список портов (перечисл€ет устройства и провер€ет их зан€тость) </summary>
     class procedure Refresh;
 
@@ -90,6 +94,7 @@ function SetupDiEnumDeviceInterfaces(DeviceInfoSet: HDEVINFO; DeviceInfoData: Po
 function SetupDiGetDeviceInterfaceDetail(DeviceInfoSet: HDEVINFO; DeviceInterfaceData: Pointer; DeviceInterfaceDetailData: Pointer; DeviceInterfaceDetailDataSize: DWORD; RequiredSize: PDWORD; DeviceInfoData: Pointer): Bool; stdcall; external 'setupapi.dll' name 'SetupDiGetDeviceInterfaceDetailW';
 function SetupDiGetDeviceRegistryProperty(DeviceInfoSet: HDEVINFO; const DeviceInfoData: TSPDevInfoData; Property_: DWORD; PropertyRegDataType: PDWORD; PropertyBuffer: PBYTE; PropertyBufferSize: DWORD; RequiredSize: PDWORD): Bool; stdcall; external 'setupapi.dll' name 'SetupDiGetDeviceRegistryPropertyW';
 function SetupDiDestroyDeviceInfoList(DeviceInfoSet: HDEVINFO): Bool; stdcall; external 'setupapi.dll' name 'SetupDiDestroyDeviceInfoList';
+function SetupDiGetDeviceInstanceId(DeviceInfoSet: HDEVINFO; DeviceInfoData: Pointer; InstanceId: PWideChar; InstanceIdSize: DWORD; RequiredSize: PDWORD): Bool; stdcall; external 'setupapi.dll' name 'SetupDiGetDeviceInstanceIdW';
 
 { TComPortHelper }
 
@@ -124,11 +129,47 @@ end;
 class function TComPortHelper.ExtractDeviceName(const AFriendlyName: string): string;
 begin
   // ”бираем "(COMx)" из конца строки, чтобы получить чистое им€ устройства
-  Result := Trim(TRegEx.Replace(AFriendlyName, '\s*\(COM\d+\)\s*$', '', [roIgnoreCase]));
+  Result := Trim(TRegEx.Replace(AFriendlyName, '\s*\([^()]+\)\s*$', '', [roIgnoreCase]));
   if Result.IsEmpty then
     Result := AFriendlyName;
 end;
 
+class function TComPortHelper.ReadPortNameFromRegistry(const AInstanceId: string): string;
+var
+  Reg: TRegistry;
+  KeyName: string;
+begin
+  Result := '';
+  if AInstanceId.IsEmpty then Exit;
+
+  KeyName := 'SYSTEM\CurrentControlSet\Enum\' + AInstanceId + '\Device Parameters';
+  Reg := TRegistry.Create(KEY_READ);
+  try
+    Reg.RootKey := HKEY_LOCAL_MACHINE;
+    if Reg.OpenKeyReadOnly(KeyName) then
+      Result := Trim(Reg.ReadString('PortName'));
+  except
+    Result := '';
+  end;
+  Reg.Free;
+end;
+
+class function TComPortHelper.TrailingNumber(const APortName: string): Integer;
+var
+  I, Start: Integer;
+begin
+  Result := 0;
+  Start := Length(APortName) + 1;
+  for I := Length(APortName) downto 1 do
+  begin
+    if (APortName[I] >= '0') and (APortName[I] <= '9') then
+      Start := I
+    else
+      Break;
+  end;
+  if Start <= Length(APortName) then
+    Result := StrToIntDef(Copy(APortName, Start, Length(APortName) - Start + 1), 0);
+end;
 class function TComPortHelper.CheckPortBusy(const APortName: string): Boolean;
 var
   PortHandle: THandle;
@@ -154,7 +195,8 @@ begin
   if PortHandle = INVALID_HANDLE_VALUE then
   begin
     // ≈сли не открылс€, считаем его зан€тым (или недоступным)
-    Result := True;
+    Result := GetLastError in [ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION,
+      ERROR_LOCK_VIOLATION];
   end
   else
   begin
@@ -173,6 +215,8 @@ var
   RequiredSize: DWORD;
   DevInterfaceDetailData: PSPDeviceInterfaceDetailData;
   FriendlyName: array[0..255] of WideChar;
+  InstanceId: array[0..255] of WideChar;
+  PortName: string;
   PortInfo: TComPortInfo;
 begin
   FPorts.Clear;
@@ -202,7 +246,18 @@ begin
             if SetupDiGetDeviceRegistryProperty(HDevInfo, DevInfoData, SPDRP_FRIENDLYNAME, nil, PBYTE(@FriendlyName), SizeOf(FriendlyName), nil) then
             begin
               PortInfo.FriendlyName := FriendlyName;
-              PortInfo.PortName := ExtractPortName(PortInfo.FriendlyName);
+              FillChar(InstanceId, SizeOf(InstanceId), 0);
+              PortName := '';
+              if SetupDiGetDeviceInstanceId(HDevInfo, @DevInfoData,
+                @InstanceId, Length(InstanceId), nil) then
+              begin
+                SetString(PortName, PWideChar(@InstanceId[0]),
+                  StrLen(PWideChar(@InstanceId[0])));
+                PortName := ReadPortNameFromRegistry(PortName);
+              end;
+              if PortName.IsEmpty then
+                PortName := ExtractPortName(PortInfo.FriendlyName);
+              PortInfo.PortName := PortName;
               PortInfo.DeviceName := ExtractDeviceName(PortInfo.FriendlyName);
               PortInfo.IsBusy := CheckPortBusy(PortInfo.PortName);
               PortInfo.BusyBy := ''; // «адел на будущее
@@ -227,9 +282,12 @@ begin
     var
       NumL, NumR: Integer;
     begin
-      NumL := StrToIntDef(Copy(Left.PortName, 4, MaxInt), 0);
-      NumR := StrToIntDef(Copy(Right.PortName, 4, MaxInt), 0);
-      Result := NumL - NumR;
+      NumL := TrailingNumber(Left.PortName);
+      NumR := TrailingNumber(Right.PortName);
+      if NumL <> NumR then
+        Result := NumL - NumR
+      else
+        Result := CompareText(Left.PortName, Right.PortName);
     end
   ));
 end;

@@ -1,23 +1,45 @@
 unit ScriptExec;
 
-{ Модуль для компиляции и выполнения скриптов Lape с поддержкой автоответа.
-  Скрипт должен использовать глобальные переменные InputData и OutputData.
-  При вызове ExecuteHandler(Input) в InputData помещается входная строка,
-  выполняется основной блок скрипта, и результат берётся из OutputData. }
+{ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ Lape пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ.
+  пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ InputData пїЅ OutputData.
+  пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ ExecuteHandler(Input) пїЅ InputData пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ,
+  пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ, пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ OutputData. }
 
 interface
 
 uses
   lptypes, lpcompiler, lpparser, lpvartypes, lputils, lpinterpreter,
-  Winapi.Windows, System.SysUtils, System.Classes,
+  Winapi.Windows, System.SysUtils, System.Classes, System.SyncObjs,
   lpmessages;
 
 type
 
-  // Обработчик ошибки компиляции
+  // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
+  TSScript = class;
+
+  // Watchdog: stops the Lape runner when the script exceeds its time limit
+  // or when TSScript.Stop is called from another thread. It must not take
+  // TSScript.FLock: ExecuteHandler holds that lock for the whole run.
+  TScriptWatchdog = class(TThread)
+  private
+    FOwner: TSScript;
+    FRunner: TLapeCodeRunner;
+    FTimeoutMs: Cardinal;
+    FStoppedByUser: Boolean;
+    FTimedOut: Boolean;
+    procedure StopRunner;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(AOwner: TSScript; ARunner: TLapeCodeRunner;
+      ATimeoutMs: Cardinal);
+    property StoppedByUser: Boolean read FStoppedByUser;
+    property TimedOut: Boolean read FTimedOut;
+  end;
+
   TOnErrScriptCompile = procedure(ACol, ALine: cardinal; ErrMsg: string) of object;
 
-  // Колбэки для работы с COM-портом (устанавливаются извне)
+  // пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅ COM-пїЅпїЅпїЅпїЅпїЅпїЅ (пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ)
   TSendDataProc = procedure(const Data: string) of object;
   TGetDataFunc = function: string of object;
 
@@ -29,11 +51,11 @@ type
     fCodeRunner: TLapeCodeRunner;
     fScriptCompiled: Boolean;
 
-    // Глобальные переменные для обмена данными со скриптом
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
     fInputData: string;
     fOutputData: string;
 
-    // Колбэки для отправки/получения данных
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ/пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ
     FSendProc: TSendDataProc;
     FGetFunc: TGetDataFunc;
 
@@ -43,29 +65,41 @@ type
 
     FOnLog       : TGetStrProc;
 
-    // Внутренние методы, которые будут зарегистрированы в скрипте
+    // Compile РїСЂРёС…РѕРґРёС‚ РёР· UI, ExecuteHandler вЂ” РёР· РїРѕС‚РѕРєР° С‡С‚РµРЅРёСЏ COM-РїРѕСЂС‚Р°
+    FLock: TCriticalSection;
+
+    // Timeout/cancellation: Stop() only signals FStopEvent, so it can be
+    // called while ExecuteHandler owns FLock. The watchdog waits on both
+    // events and calls TLapeCodeRunner.Stop directly on the stable runner.
+    FStartEvent: TEvent;
+    FStopEvent: TEvent;
+    FDoneEvent: TEvent;
+    FExecTimeoutMs: Cardinal;
+    FStoppedByUser: Boolean;
+    FTimedOut: Boolean;
+
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ
     procedure SendData(const Data: string);
     function GetData: string;
     procedure SetScript(const Value: string);
-
-    procedure Log(const S: string);
+    procedure SetOnLog(const Value: TGetStrProc);
   public
     constructor Create;
     destructor Destroy; override;
 
-    // Компиляция скрипта (один раз)
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ (пїЅпїЅпїЅпїЅ пїЅпїЅпїЅ)
     function Compile(const AScript: string): Boolean;
 
-    // Выполнение обработчика с передачей входной строки и возвратом результата
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
     function ExecuteHandler(const Input: string): string;
 
-    // Остановка выполнения (если скрипт выполняется долго)
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ (пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ)
     procedure Stop;
 
-    // Метод для добавления произвольных глобальных функций (для расширения)
+    // пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ (пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ)
     procedure AGM(Met: string; proc: pointer);
 
-    // Свойства для установки колбэков
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
     property OnSendData: TSendDataProc read FSendProc write FSendProc;
     property OnGetData: TGetDataFunc read FGetFunc write FGetFunc;
 
@@ -74,46 +108,117 @@ type
     property OnCompileError: TOnErrScriptCompile read fOnCompileError write fOnCompileError;
     property Script: string read fScript write SetScript;
 
-    property OnLog       : TGetStrProc read FOnLog write FOnLog;
+    property OnLog       : TGetStrProc read FOnLog write SetOnLog;
+
+    // Maximum time for one ExecuteHandler call, in milliseconds (default 5000)
+    property ExecTimeoutMs: Cardinal read FExecTimeoutMs write FExecTimeoutMs;
   end;
 
 implementation
 
-// === Системные процедуры Write/WriteLn (можно переопределить для вывода в лог) ===
+// === пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ Write/WriteLn (пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅ) ===
 procedure _Write(const Params: PParamArray); {$IFDEF Lape_CDECL}cdecl;{$ENDIF}
 begin
-  // Здесь можно реализовать вывод в лог
+  // пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅ
 end;
 
 procedure _WriteLn(const Params: PParamArray); {$IFDEF Lape_CDECL}cdecl;{$ENDIF}
 begin
-  // Аналогично
+  // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
 end;
 
 { TSScript }
+constructor TScriptWatchdog.Create(AOwner: TSScript; ARunner: TLapeCodeRunner;
+  ATimeoutMs: Cardinal);
+begin
+  inherited Create(False); // AfterConstruction starts the thread once
+  FOwner := AOwner;
+  FRunner := ARunner;
+  FTimeoutMs := ATimeoutMs;
+  FStoppedByUser := False;
+  FTimedOut := False;
+end;
+
+procedure TScriptWatchdog.StopRunner;
+begin
+  if FRunner = nil then Exit;
+  try
+    FRunner.Stop;
+  except
+    // Best-effort cancellation; the runner may be between internal states.
+  end;
+end;
+
+procedure TScriptWatchdog.Execute;
+var
+  Handles: array[0..1] of THandle;
+  WaitRes: Cardinal;
+begin
+  // Do not stop the runner before Run() has actually started: Run()
+  // resets FRunning to bTrue at its entry.
+  FOwner.FStartEvent.WaitFor(INFINITE);
+
+  Handles[0] := FOwner.FStopEvent.Handle;
+  Handles[1] := FOwner.FDoneEvent.Handle;
+  WaitRes := WaitForMultipleObjects(2, @Handles[0], False, FTimeoutMs);
+  case WaitRes of
+    WAIT_OBJECT_0:
+      begin
+        FStoppedByUser := True;
+        FOwner.FStoppedByUser := True;
+        StopRunner;
+      end;
+    WAIT_OBJECT_0 + 1:
+      ; // normal completion
+    WAIT_TIMEOUT:
+      begin
+        FTimedOut := True;
+        FOwner.FTimedOut := True;
+        StopRunner;
+      end;
+  end;
+end;
+
 
 constructor TSScript.Create;
 begin
+  inherited Create;
+  FLock := TCriticalSection.Create;
   fCompiler := nil;
   fCodeRunner := nil;
   fScriptCompiled := False;
   fInputData := '';
   fOutputData := '';
-//  fScriptResult := TBAD;
   FSendProc := nil;
   FGetFunc := nil;
   fOnCompileError := nil;
   fOutMessage := '';
+  FOnLog := nil;
+  FStartEvent := TEvent.Create(nil, False, False, '');
+  FStopEvent := TEvent.Create(nil, False, False, '');
+  FDoneEvent := TEvent.Create(nil, False, False, '');
+  FExecTimeoutMs := 5000;
+  FStoppedByUser := False;
+  FTimedOut := False;
 end;
 
 destructor TSScript.Destroy;
 begin
-  FreeAndNil(fCodeRunner);
-  FreeAndNil(fCompiler);
+  FLock.Enter;
+  try
+    FreeAndNil(fCodeRunner);
+    FreeAndNil(fCompiler);
+  finally
+    FLock.Leave;
+  end;
+  FreeAndNil(FStartEvent);
+  FreeAndNil(FStopEvent);
+  FreeAndNil(FDoneEvent);
+  FreeAndNil(FLock);
   inherited;
 end;
 
-// === Внутренние методы, вызываемые из скрипта ===
+// === пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ ===
 procedure TSScript.SendData(const Data: string);
 begin
   if Assigned(FSendProc) then
@@ -134,33 +239,40 @@ begin
     Result := '';
 end;
 
-procedure TSScript.Log(const S: string);
+procedure TSScript.SetOnLog(const Value: TGetStrProc);
 begin
-  if assigned(FOnLog) then
-    FOnLog(s);
+  FLock.Enter;
+  try
+    FOnLog := Value;
+  finally
+    FLock.Leave;
+  end;
 end;
 
-// === Компиляция скрипта ===
+// === пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ ===
 function TSScript.Compile(const AScript: string): Boolean;
 var
   M: TMethod;
 begin
-  Result := False;
-  // Освобождаем предыдущие объекты
+  FLock.Enter;
+  try
+    Result := False;
+    fScriptCompiled := False;
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ
   FreeAndNil(fCodeRunner);
   FreeAndNil(fCompiler);
 
   fCompiler := TLapeCompiler.Create(TLapeTokenizerString.Create(AScript));
   try
-    // Регистрируем глобальные переменные для обмена данными
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ
     fCompiler.addGlobalVar('string', @fInputData, 'InputData');
     fCompiler.addGlobalVar('string', @fOutputData, 'OutputData');
 
-    // Регистрируем системные Write/WriteLn
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ Write/WriteLn
     fCompiler.addGlobalMethod('procedure _Write(s: String); override;', @_Write, nil);
     fCompiler.addGlobalMethod('procedure _WriteLn; override;', @_WriteLn, nil);
 
-    // Регистрируем наши методы как методы объекта (с передачей Self)
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ (пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ Self)
     M.Code := @TSScript.SendData;
     M.Data := Self;
     fCompiler.addGlobalMethod('procedure SendData(Data: string);', M);
@@ -169,11 +281,11 @@ begin
     M.Data := Self;
     fCompiler.addGlobalMethod('function GetData: string;', M);
 
-    // Стандартная инициализация Lape
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ Lape
     InitializePascalScriptBasics(fCompiler, [psiTypeAlias]);
     ExposeGlobals(fCompiler);
 
-    // Компилируем
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
     if fCompiler.Compile() then
     begin
       fCodeRunner := TLapeCodeRunner.Create(fCompiler.Emitter);
@@ -183,8 +295,8 @@ begin
     else
     begin
       fScriptCompiled := False;
-      // Ошибка компиляции – можно попробовать извлечь информацию через исключение,
-      // но компилятор не выбрасывает исключение при неудаче, поэтому обрабатываем через except ниже
+      // пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ,
+      // пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ except пїЅпїЅпїЅпїЅ
     end;
   except
     on E: Exception do
@@ -194,55 +306,99 @@ begin
       begin
         if Assigned(fOnCompileError) then
           with lpException(E) do
-            fOnCompileError(DocPos.Col, DocPos.Line, Error);
+            fOnCompileError(DocPos.Col, DocPos.Line, 'TSScript.Compile: ' + Error);
       end
       else
       begin
-        // Можно передать общее сообщение
+        // пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
         if Assigned(fOnCompileError) then
-          fOnCompileError(0, 0, E.Message);
+          fOnCompileError(0, 0, 'TSScript.Compile: ' + E.Message);
       end;
     end;
   end;
-end;
-
-// === Выполнение обработчика с передачей входных данных ===
-function TSScript.ExecuteHandler(const Input: string): string;
-begin
-  Result := '';
-  if not fScriptCompiled or (fCodeRunner = nil) then
-    raise Exception.Create('Script not compiled. Call Compile first.');
-
-  // Передаём данные в скрипт через глобальные переменные
-  fInputData := Input;
-  fOutputData := '';   // очищаем результат
-
-  try
-    // Запускаем выполнение основного блока скрипта
-    fCodeRunner.Run(0, 0);
-    Result := fOutputData;
-  except
-    on E: Exception do
-    begin
-      // Можно залогировать ошибку, например, через fOutMessage
-      fOutMessage := 'Script execution error: ' + E.Message;
-      Result := ''; // или оставляем пустым
-    end;
+  finally
+    FLock.Leave;
   end;
 end;
 
-// === Остановка выполнения (если поддерживается) ===
-procedure TSScript.Stop;
+// === пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ ===
+function TSScript.ExecuteHandler(const Input: string): string;
+var
+  Runner: TLapeCodeRunner;
+  Watchdog: TScriptWatchdog;
 begin
-  if Assigned(fCodeRunner) then
-    fCodeRunner.Stop;
+  Result := '';
+  fOutMessage := '';
+  FLock.Enter;
+  try
+    if not fScriptCompiled or (fCodeRunner = nil) then
+      raise Exception.Create('TSScript.ExecuteHandler: Script not compiled. Call Compile first.');
+
+    fInputData := Input;
+    fOutputData := '';
+
+    FStoppedByUser := False;
+    FTimedOut := False;
+    FStartEvent.ResetEvent;
+    FStopEvent.ResetEvent;
+    FDoneEvent.ResetEvent;
+
+    Runner := fCodeRunner;
+    Watchdog := TScriptWatchdog.Create(Self, Runner, FExecTimeoutMs);
+    try
+      try
+        FStartEvent.SetEvent;
+        Runner.Run(0, nil);
+        Result := fOutputData;
+      except
+        on E: Exception do
+        begin
+          fOutMessage := 'TSScript.ExecuteHandler: ' + E.Message;
+          Result := '';
+        end;
+      end;
+    finally
+      // Wake the watchdog and wait for it before FLock is released:
+      // fCodeRunner must stay alive while Stop() can still be called.
+      FStartEvent.SetEvent; // in case Run() raised before it was signalled
+      FDoneEvent.SetEvent;
+      Watchdog.WaitFor;
+      Watchdog.Free;
+    end;
+
+    if FTimedOut then
+    begin
+      fOutMessage := 'TSScript.ExecuteHandler: script timeout after ' +
+        IntToStr(FExecTimeoutMs) + ' ms';
+      Result := '';
+    end
+    else if FStoppedByUser then
+    begin
+      fOutMessage := 'TSScript.ExecuteHandler: script stopped by TSScript.Stop';
+      Result := '';
+    end;
+  finally
+    FLock.Leave;
+  end;
 end;
 
-// === Добавление произвольной глобальной функции ===
+procedure TSScript.Stop;
+begin
+  // Do not enter FLock: ExecuteHandler holds it for the entire script run.
+  // A stop requested while no script is running is ignored at the next run.
+  if FStopEvent <> nil then
+    FStopEvent.SetEvent;
+end;
+
 procedure TSScript.AGM(Met: string; proc: pointer);
 begin
-  if Assigned(fCompiler) then
-    fCompiler.addGlobalMethod(Met, proc, nil);
+  FLock.Enter;
+  try
+    if Assigned(fCompiler) then
+      fCompiler.addGlobalMethod(Met, proc, nil);
+  finally
+    FLock.Leave;
+  end;
 end;
 
 end.

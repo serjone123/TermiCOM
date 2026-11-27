@@ -27,12 +27,11 @@ interface
 uses
   SysUtils
   , Windows
-  , Variants, Classes
-, CircularBuffer
-, System.Generics.Collections
-, System.SyncObjs
-, HexByteStr
-, ScriptExec
+  , Classes
+  , CircularBuffer
+  , System.SyncObjs
+  , ScriptExec
+  , LineUtils
   ;
 
 type
@@ -70,16 +69,6 @@ type
 //               br128000 = CBR_128000,
 //               br256000 = CBR_256000);
 
-  TAutoAnswer = record
-    Req : TBytes;
-    Resp: TBytes;
-    constructor Create(AReq, AResp: TBytes ); overload;
-    constructor Create(AReq: string; AResp: TBytes ); overload;
-    constructor Create(AReq: TBytes; AResp: string); overload;
-    constructor Create(AReq, AResp: string ); overload;
-  end;
-
-
   TComPort = class;
 
   {Reading thread}
@@ -88,26 +77,25 @@ type
     FBuf: array[0..$FFFF] of Byte;
     FComPort: TComPort;
     FOverRead: TOverlapped;
+    FReadEventHandle: THandle;
     FRead: DWORD;
-    fIsChanged: boolean;
-    fSScript: TSScript ;
-    FBuffer: AnsiString; // буфер накопления
+    fSScript: TSScript;
+    FBuffer: AnsiString; // буфер накопления строк для скрипта
     fActiveScript: boolean;
-    procedure DoRead;
+    procedure PrepareOverlapped;
+    procedure ProcessScript(Buf: TBytes; len: cardinal);
+    procedure LogError(const AWhere, S: string);
   protected
     procedure Execute; override;
   public
-    GDataPacketCount: Integer ;
+    GDataPacketCount: Integer;
     constructor Create(ComPort: TComPort);
     destructor Destroy; override;
-    procedure AutoAnswer(Buf: TBytes; len: cardinal);
-    property IsChanged: boolean read fIsChanged write fIsChanged;
     property ActiveScript: boolean write fActiveScript;
     property SScript: TSScript read fSScript;
   end;
 
   {Reading event}
-  TReadEventData = procedure(Sender: TObject; ReadBytes: array of Byte) of object;
   TOpenPortEvent = procedure(APortName: string) of object;
   TClosePortEvent = procedure(APortName: string) of object;
   //TWriteProc = procedure (WriteBytes: array of Byte) of object;
@@ -116,20 +104,18 @@ type
   TComPort = class
   private
     FOverWrite: TOverlapped;
+    FWriteEventHandle: THandle;
     FPort: THandle;
     FPortName: String;
     FReadEvent: TNotifyEvent;
-    FReadEventData: TReadEventData;
     FOpenPortEvent: TOpenPortEvent;
     FClosePortEvent: TClosePortEvent;
     FReadThread: TReadThread;
-    fDictionary : TDictionary<string,TProc>;
-    FAutoAnswer: TList<TAutoAnswer>;
+    FWriteLock: TCriticalSection;
     FOnLog       : TGetStrProc;
     class function CheckPort(APortName:string):boolean;
     procedure Log(const S: string);
     function GetIsChanged: boolean;
-    procedure SetIsChanged(const Value: boolean);
     procedure SetScript(const Value: string);
     procedure SetActiveScript(const Value: boolean);
     procedure SetOnLog(const Value: TGetStrProc);
@@ -147,8 +133,7 @@ type
     property OnOpen: TOpenPortEvent read FOpenPortEvent write FOpenPortEvent;
     property OnClose: TClosePortEvent read FClosePortEvent write FClosePortEvent;
     property PortName: String read FPortName;
-    property AutoAnswer: TList<TAutoAnswer> read FAutoAnswer ;
-    property IsChanged: boolean read GetIsChanged write SetIsChanged;
+    property IsChanged: boolean read GetIsChanged;
     property Script: string write SetScript;
     property ActiveScript: boolean write SetActiveScript;
     property ReadThread: TReadThread read FReadThread;
@@ -159,30 +144,33 @@ implementation
 
 constructor TReadThread.Create(ComPort: TComPort);
 begin
-  fActiveScript:= false;
-  FComPort := ComPort;
-  ZeroMemory(@FOverRead, SizeOf(FOverRead));
-
-  {Event}
-  FOverRead.hEvent := CreateEvent(nil, True, False, nil);
-
-  if FOverRead.hEvent = Null then
-    raise EComPortError.Create('Error creating read event');
-
-  fisChanged:= false;
-
-  fSScript:= TSScript.Create ;
-//fSScript.OnSendData := SendData;   // метод потока для отправки
-//fSScript.OnGetData := GetData;     // метод потока для получения
-
+  // Delphi сам вызовет InternalStart в AfterConstruction: Create(False) оставляет
+  // поток приостановленным до конца конструктора, поэтому явный Start здесь
+  // привёл бы к повторному запуску ("Cannot call Start on a running...").
   inherited Create(False);
+
+  fActiveScript := False;
+  FComPort := ComPort;
+  GDataPacketCount := 0;
+  FRead := 0;
+  FBuffer := '';
+
+  ZeroMemory(@FOverRead, SizeOf(FOverRead));
+  FReadEventHandle := CreateEvent(nil, True, False, nil);
+  if FReadEventHandle = 0 then
+    raise EComPortError.Create('TReadThread.Create: Error creating read event');
+  FOverRead.hEvent := FReadEventHandle;
+
+  fSScript := TSScript.Create;
+
+  FreeOnTerminate := False; // потоком владеет TComPort, это важно при закрытии
 end;
 
 destructor TReadThread.Destroy;
 begin
-  fSScript.Free;
-  CloseHandle(FOverRead.hEvent);
-
+  FreeAndNil(fSScript);
+  if FReadEventHandle <> 0 then
+    CloseHandle(FReadEventHandle);
   inherited Destroy;
 end;
 
@@ -232,154 +220,182 @@ begin
 end;
 
 
+procedure TReadThread.PrepareOverlapped;
+begin
+  // OVERLAPPED нужно обнулять перед каждой новой операцией, сохраняя только hEvent
+  ZeroMemory(@FOverRead, SizeOf(FOverRead));
+  FOverRead.hEvent := FReadEventHandle;
+  ResetEvent(FReadEventHandle);
+end;
+
+procedure TReadThread.LogError(const AWhere, S: string);
+begin
+  FComPort.Log(AWhere + ': ' + S);
+end;
+
 procedure TReadThread.Execute;
 var
   ComStat: TComStat;
-  dwMask, dwError: DWORD;
+  dwMask, dwError, dwBytes, LastError, WaitResult: DWORD;
   DynArray: TBytes;
 begin
-  FreeOnTerminate := True;
-
-  while not Terminated do
-  begin
-    if not WaitCommEvent(FComPort.FPort, dwMask, @FOverRead) then
+  try
+    while not Terminated do
     begin
-      if GetLastError = ERROR_IO_PENDING then
-        WaitForSingleObject(FOverRead.hEvent, INFINITE)
-      else
-        raise EComPortError.Create('Error waiting port ' + FComPort.PortName
-          + ' event');
-    end;
+      { WaitCommEvent }
+      PrepareOverlapped;
+      dwMask := 0;
+      if not WaitCommEvent(FComPort.FPort, dwMask, @FOverRead) then
+      begin
+        LastError := GetLastError;
+        if LastError = ERROR_IO_PENDING then
+        begin
+          repeat
+            WaitResult := WaitForSingleObject(FReadEventHandle, 100);
+          until (WaitResult <> WAIT_TIMEOUT) or Terminated;
+          if Terminated then Break;
+          if not GetOverlappedResult(FComPort.FPort, FOverRead, dwBytes, False) then
+          begin
+            LastError := GetLastError;
+            if LastError = ERROR_OPERATION_ABORTED then Break;
+            LogError('TReadThread.Execute/WaitCommEvent', SysErrorMessage(LastError));
+            Break;
+          end;
+        end
+        else
+        begin
+          if LastError = ERROR_OPERATION_ABORTED then Break;
+          raise EComPortError.Create('TReadThread.Execute: Error waiting port '
+            + FComPort.PortName + ' event: ' + SysErrorMessage(LastError));
+        end;
+      end;
 
-    if not ClearCommError(FComPort.FPort, dwError, @ComStat) then
-      raise EComPortError.Create('Error clearing port ' + FComPort.PortName);
+      if Terminated then Break;
 
-    FRead := ComStat.cbInQue;
+      { Размер доступных данных }
+      FillChar(ComStat, SizeOf(ComStat), 0);
+      if not ClearCommError(FComPort.FPort, dwError, @ComStat) then
+        raise EComPortError.Create('TReadThread.Execute: Error clearing port '
+          + FComPort.PortName);
 
-    if FRead > 0 then
-    begin
-      if not ReadFile(FComPort.FPort, FBuf, FRead, FRead, @FOverRead) then
-        raise EComPortError.Create('Error reading port ' + FComPort.PortName);
+      dwBytes := ComStat.cbInQue;
+      if dwBytes > Cardinal(Length(FBuf)) then
+        dwBytes := Length(FBuf); // чтобы не переполнить фиксированный буфер
+      if dwBytes = 0 then Continue;
 
-      CB.WriteData(FBuf, FRead );
+      { ReadFile: отдельный запрос и отдельное число прочитанных байт }
+      PrepareOverlapped;
+      FRead := 0;
+      if not ReadFile(FComPort.FPort, FBuf, dwBytes, FRead, @FOverRead) then
+      begin
+        LastError := GetLastError;
+        if LastError = ERROR_IO_PENDING then
+        begin
+          repeat
+            WaitResult := WaitForSingleObject(FReadEventHandle, 100);
+          until (WaitResult <> WAIT_TIMEOUT) or Terminated;
+          if Terminated then Break;
+          if not GetOverlappedResult(FComPort.FPort, FOverRead, FRead, False) then
+          begin
+            LastError := GetLastError;
+            if LastError = ERROR_OPERATION_ABORTED then Break;
+            raise EComPortError.Create('TReadThread.Execute: Error reading port '
+              + FComPort.PortName
+              + ': ' + SysErrorMessage(LastError));
+          end;
+        end
+        else
+        begin
+          if LastError = ERROR_OPERATION_ABORTED then Break;
+          raise EComPortError.Create('TReadThread.Execute: Error reading port '
+              + FComPort.PortName
+            + ': ' + SysErrorMessage(LastError));
+        end;
+      end;
 
+      if Terminated then Break;
+      if FRead = 0 then Continue;
+
+      CB.WriteData(FBuf, FRead);
       TInterlocked.Increment(GDataPacketCount);
-      // Установка размера динамического массива
+
       SetLength(DynArray, FRead);
-
-      // Копирование данных
-      if FRead > 0 then
-        Move(FBuf[0], DynArray[0], FRead);
-      AutoAnswer(DynArray, FRead );
-
+      Move(FBuf[0], DynArray[0], FRead);
+      ProcessScript(DynArray, FRead);
     end;
-  end; {while}
+  except
+    on E: Exception do
+      LogError('TReadThread.Execute', E.Message); // поток больше не умирает молча
+  end;
 end;
 
-procedure TReadThread.AutoAnswer(Buf: TBytes; len: cardinal);
+procedure TReadThread.ProcessScript(Buf: TBytes; len: cardinal);
 var
-  NewData: AnsiString;
-  DelimPos: Integer;
-  Line: AnsiString;
+  NewData, Line: AnsiString;
   Response: string;
 begin
+  if (not fActiveScript) or (len = 0) or (len > Cardinal(Length(Buf))) then Exit;
 
+  SetString(NewData, PAnsiChar(@Buf[0]), len);
+  FBuffer := FBuffer + NewData;
 
-  if fActiveScript then
-    begin
-      // Добавляем новые данные в буфер
-      SetString(NewData, PAnsiChar(@Buf[0]), len);
-      FBuffer := FBuffer + NewData;
+  if Length(FBuffer) > 65536 then // защита от бесконечного роста без разделителей
+    Delete(FBuffer, 1, Length(FBuffer) - 65536);
 
-      // Обрабатываем все завершённые строки в буфере
-      while True do
-      begin
-        // Ищем первый встреченный разделитель: пробел или перевод строки
-        DelimPos := 0;
-        // Проверяем комбинацию #13#10
-        DelimPos := Pos(#13#10, FBuffer);
-        if DelimPos = 0 then
-          DelimPos := Pos(#10, FBuffer); // LF
-        if DelimPos = 0 then
-          DelimPos := Pos(#13, FBuffer); // CR
-        if DelimPos = 0 then
-          DelimPos := Pos(#4, FBuffer); //
-        if DelimPos = 0 then
-          DelimPos := Pos(' ', FBuffer); // пробел
+  while NextScriptLine(FBuffer, Line) do
+  begin
+    if Line = '' then Continue;
 
-        if DelimPos = 0 then
-          Break; // разделитель не найден, ждём новые данные
-
-        // Извлекаем строку до разделителя (без самого разделителя)
-        Line := Copy(FBuffer, 1, DelimPos - 1);
-        // Удаляем из буфера обработанную часть вместе с разделителем
-        Delete(FBuffer, 1, DelimPos);
-        // Если разделитель был #13#10, удаляем ещё и #10 (т.к. #13 уже удалён,
-        // а #10 остался после удаления #13#10? Нет, мы удалили оба символа, т.к. Pos нашёл #13#10, длина 2,
-        // но мы удалили DelimPos символов (2), поэтому корректно.
-        // Однако если мы искали #10 отдельно, то удалили только его.
-        // Проверим, не остался ли после удаления #13 лишний #10?
-        // В случае комбинации #13#10 мы удалили оба, т.к. DelimPos указывал на позицию #13, а длина 2.
-        // В случае отдельного #10 или #13 удалили один символ, что тоже верно.
-
-        // Передаём строку в скрипт
-        try
-          if Line <> '' then
-          begin
-            Response := fSScript.ExecuteHandler(string(Line));
-            if Response <> '' then
-              FComPort.Write(Response+#10);
-          end;
-        except
-          on E: Exception do
-            // логирование ошибки
-        end;
-
-        // Продолжаем цикл, возможно в буфере есть ещё одна строка
-      end;
+    try
+      Response := fSScript.ExecuteHandler(string(Line));
+      if fSScript.OutMessage <> '' then
+        FComPort.Log(fSScript.OutMessage);
+      if Response <> '' then
+        FComPort.Write(Response + #10);
+    except
+      on E: Exception do
+        LogError('TReadThread.ProcessScript', E.Message);
     end;
-end;
-
-procedure TReadThread.DoRead;
-//var
-//  arrBytes: array of Byte;
-//  i: Integer;
-begin
-//  if Assigned(FComPort.FReadEvent) then
-//    begin
-//      FComPort.FReadEvent(Self);
-//    end;
-  fIsChanged:= true;
+  end;
 end;
 
 constructor TComPort.Create(APortName: string; ABaudRate: DWORD; AParity,
   AByteSize, AStopBits: Byte);
 var
   Dcb: TDcb;
+  PortNum: Integer;
+  NumText: string;
 begin
   inherited Create;
 
+  FPort := INVALID_HANDLE_VALUE;
+  FWriteEventHandle := 0;
+  FReadThread := nil;
+  FWriteLock := TCriticalSection.Create;
   ZeroMemory(@FOverWrite, SizeOf(FOverWrite));
 
-  var portnum:= APortName.Replace('COM', '').ToInteger;
-     case  portnum of
-       1..10:  FPortName := APortName;
-       else    FPortName :=('\\.\' + APortName);
-     end;
-//  FPortName := APortName;
-
-  {Open port}
-  FPort := CreateFile(PChar(PortName),
-    GENERIC_READ or GENERIC_WRITE, 0, nil,
-    OPEN_EXISTING, FILE_FLAG_OVERLAPPED, 0);
-
-  if FPort = INVALID_HANDLE_VALUE then
-    raise EComPortError.Create('Error opening port ' + PortName);
+  FPortName := APortName;
+  if not FPortName.StartsWith('\\.\') then
+  begin
+    NumText := FPortName.Replace('COM', '', [rfIgnoreCase]).Trim;
+    if TryStrToInt(NumText, PortNum) and (PortNum <= 10) then
+      FPortName := APortName
+    else
+      FPortName := '\\.\' + APortName;
+  end;
 
   try
+    {Open port}
+    FPort := CreateFile(PChar(FPortName),
+      GENERIC_READ or GENERIC_WRITE, 0, nil,
+      OPEN_EXISTING, FILE_FLAG_OVERLAPPED, 0);
+
+    if FPort = INVALID_HANDLE_VALUE then
+      raise EComPortError.Create('TComPort.Create: Error opening port ' + FPortName);
+
     {Set port state}
     if not GetCommState(FPort, Dcb) then
-      raise EComPortError.Create('Error setting port ' + PortName + ' state');
+      raise EComPortError.Create('TComPort.Create: Error setting port ' + FPortName + ' state');
 
     Dcb.BaudRate := ABaudRate;
     Dcb.Parity := AParity;
@@ -387,75 +403,92 @@ begin
     Dcb.StopBits := AStopBits;
 
     if not SetCommState(FPort, Dcb) then
-      raise EComPortError.Create('Error setting port ' + PortName + ' state');
+      raise EComPortError.Create('TComPort.Create: Error setting port ' + FPortName + ' state');
 
     {Purge port}
     if not PurgeComm(FPort, PURGE_TXCLEAR or PURGE_RXCLEAR) then
-      raise EComPortError.Create('Error purging port ' + PortName);
+      raise EComPortError.Create('TComPort.Create: Error purging port ' + FPortName);
 
     {Set mask}
     if not SetCommMask(FPort, EV_RXCHAR) then
-      raise EComPortError.Create('Error setting port ' + PortName + ' mask');
+      raise EComPortError.Create('TComPort.Create: Error setting port ' + FPortName + ' mask');
 
-    FOverWrite.hEvent := CreateEvent(nil, True, False, nil);
+    FWriteEventHandle := CreateEvent(nil, True, False, nil);
+    if FWriteEventHandle = 0 then
+      raise EComPortError.Create('TComPort.Create: Error creating write event');
+    FOverWrite.hEvent := FWriteEventHandle;
 
-    if FOverWrite.hEvent = Null then
-      raise EComPortError.Create('Error creating write event');
-
-    {Reading thread}
+    {Reading thread: владелец — этот объект, поток сам себя не освобождает}
     FReadThread := TReadThread.Create(Self);
   except
-    CloseHandle(FOverWrite.hEvent);
-    CloseHandle(FPort);
+    if FReadThread <> nil then
+    begin
+      // прервать возможно зациклившийся скрипт, чтобы поток быстро вышел
+      FReadThread.SScript.Stop;
+      FReadThread.Terminate;
+      FReadThread.WaitFor;
+      FReadThread.Free;
+      FReadThread := nil;
+    end;
+    if FWriteEventHandle <> 0 then CloseHandle(FWriteEventHandle);
+    FWriteEventHandle := 0;
+    if FPort <> INVALID_HANDLE_VALUE then CloseHandle(FPort);
+    FPort := INVALID_HANDLE_VALUE;
+    FreeAndNil(FWriteLock);
     raise;
   end;
-  FAutoAnswer:= TList<TAutoAnswer>.Create;
 end;
 
 destructor TComPort.Destroy;
 begin
-  if Assigned(FReadThread) then
+  if FReadThread <> nil then
+  begin
+    // разбудить WaitCommEvent/ReadFile, иначе WaitFor может ждать вечно
+    CancelIoEx(FPort, nil);
+    // скрипт может крутиться в цикле Lape — остановим его перед WaitFor
+    FReadThread.SScript.Stop;
     FReadThread.Terminate;
-    
-  CloseHandle(FOverWrite.hEvent);
-  CloseHandle(FPort);
+    FReadThread.WaitFor;
+    FreeAndNil(FReadThread);
+  end;
 
-    if Assigned(FClosePortEvent) then
-      FClosePortEvent(self.FPortName)  ;
+  if FWriteEventHandle <> 0 then CloseHandle(FWriteEventHandle);
+  if FPort <> INVALID_HANDLE_VALUE then CloseHandle(FPort);
 
-   OnRead := nil;
-   OnClose:= nil;
+  if Assigned(FClosePortEvent) then
+    FClosePortEvent(FPortName);
 
-   FAutoAnswer.Free;
+  OnRead := nil;
+  OnClose := nil;
+
+  FreeAndNil(FWriteLock);
   inherited Destroy;
 end;
 
 function TComPort.GetIsChanged: boolean;
 begin
-//  result:= FReadThread.IsChanged;
-  result:= TInterlocked.Exchange(FReadThread.GDataPacketCount, 0)>0; ;
+  Result := False;
+  if FReadThread <> nil then
+    Result := TInterlocked.Exchange(FReadThread.GDataPacketCount, 0) > 0;
 end;
 
 procedure TComPort.SetActiveScript(const Value: boolean);
 begin
-  FReadThread.ActiveScript:= Value  ;
-end;
-
-procedure TComPort.SetIsChanged(const Value: boolean);
-begin
-  FReadThread.IsChanged := Value ;
+  if FReadThread <> nil then
+    FReadThread.ActiveScript := Value;
 end;
 
 procedure TComPort.SetOnLog(const Value: TGetStrProc);
 begin
   FOnLog := Value;
-  FReadThread.fSScript.onLog:= Value;
+  if FReadThread <> nil then
+    FReadThread.SScript.OnLog := Value;
 end;
 
 procedure TComPort.SetScript(const Value: string);
 begin
-
-  self.FReadThread.fSScript.Script:= Value ;
+  if FReadThread <> nil then
+    FReadThread.SScript.Script := Value;
 end;
 
 class function TComPort.GetPorts: string;
@@ -486,32 +519,48 @@ end;
 
 class function TComPort.CheckPort(APortName: string): boolean;
 var
-  CommH : hFile;
+  CommH: THandle;
 begin
-  result := true;
-
-  CommH := CreateFile(PWideChar(APortName), GENERIC_READ or GENERIC_WRITE,
+  CommH := CreateFile(PChar(APortName), GENERIC_READ or GENERIC_WRITE,
                 0, nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
 
-  if (CommH = INVALID_HANDLE_VALUE) then
-  begin
-    result:=false;
-  end ;
- CloseHandle(CommH);
+  Result := CommH <> INVALID_HANDLE_VALUE;
+  if Result then
+    CloseHandle(CommH);
 end;
 
 procedure TComPort.Write(WriteBytes: array of Byte);
 var
-  dwWrite: DWORD;
+  dwWrite, LastError: DWORD;
   len: DWORD;
 begin
   len := Length(WriteBytes);
-  if len > 0 then
-  begin
-    // В WriteFile нужно передавать первый элемент массива по ссылке: WriteBytes[0]
-    if (not WriteFile(FPort, WriteBytes[0], len, dwWrite, @FOverWrite))
-    and (GetLastError <> ERROR_IO_PENDING) then
-      raise EComPortError.Create('Error writing port ' + PortName);
+  if len = 0 then Exit;
+
+  FWriteLock.Enter;
+  try
+    ZeroMemory(@FOverWrite, SizeOf(FOverWrite));
+    FOverWrite.hEvent := FWriteEventHandle;
+    ResetEvent(FWriteEventHandle);
+
+    if not WriteFile(FPort, WriteBytes[0], len, dwWrite, @FOverWrite) then
+    begin
+      LastError := GetLastError;
+      if LastError = ERROR_IO_PENDING then
+      begin
+        // дожидаемся завершения, иначе следующий Write перезапишет OVERLAPPED
+        if WaitForSingleObject(FWriteEventHandle, INFINITE) <> WAIT_OBJECT_0 then
+          raise EComPortError.Create('TComPort.Write: Error writing port ' + FPortName);
+        if not GetOverlappedResult(FPort, FOverWrite, dwWrite, False) then
+          raise EComPortError.Create('TComPort.Write: Error writing port ' + FPortName
+            + ': ' + SysErrorMessage(GetLastError));
+      end
+      else
+        raise EComPortError.Create('TComPort.Write: Error writing port ' + FPortName
+          + ': ' + SysErrorMessage(LastError));
+    end;
+  finally
+    FWriteLock.Leave;
   end;
 end;
 
@@ -533,32 +582,6 @@ begin
   if Length(Bytes) > 0 then
 //    Write(Slice(Bytes[0], Length(Bytes)));
     Write(Bytes);
-end;
-
-{ TAutoAnswer }
-
-constructor TAutoAnswer.Create(AReq, AResp: TBytes);
-begin
-  self.Req:= AReq ;
-  self.Resp:= AResp ;
-end;
-
-constructor TAutoAnswer.Create(AReq, AResp: string);
-begin
-  self.Req := StringToBytes(AReq ) ;
-  self.Resp:= StringToBytes(AResp) ;
-end;
-
-constructor TAutoAnswer.Create(AReq: TBytes; AResp: string);
-begin
-  self.Req:= AReq ;
-  self.Resp:= StringToBytes(AResp) ;
-end;
-
-constructor TAutoAnswer.Create(AReq: string; AResp: TBytes);
-begin
-  self.Req := StringToBytes(AReq ) ;
-  self.Resp:= AResp ;
 end;
 
 end.

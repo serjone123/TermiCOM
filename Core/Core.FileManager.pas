@@ -12,7 +12,7 @@ type
   public
     Name: string;
     IsDirectory: Boolean;
-    Size: Int64;               // размер, для устройств будет 0 (запятая игнорируется)
+    Size: Int64;               // пїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ 0 (пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ)
     Date: string;
     Permissions: string;
     constructor Create(const AName: string; AIsDir: Boolean; ASize: Int64;
@@ -35,7 +35,10 @@ type
     FOnDirectoryChanged: TFileManagerEvent;
     FOnFileSelected: TFileManagerFileEvent;
     FOnError: TFileManagerErrorEvent;
+    FPrevListBoxDblClick: TNotifyEvent;
+    FRegex: TRegEx; // TRegEx РІ СЌС‚РѕР№ RTL вЂ” СѓРїСЂР°РІР»СЏРµРјР°СЏ record, Free РЅРµ С‚СЂРµР±СѓРµС‚СЃСЏ
 
+    procedure ClearFileItems;
     procedure SendCommand(const ACmd: string);
     procedure ProcessBuffer;
     procedure ParseAndPopulateList(const AOutput: string);
@@ -52,7 +55,7 @@ type
     procedure GoBack;
     procedure Refresh;
 
-    // Возвращает True, если данные были обработаны (ожидался ответ на ls)
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ True, пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ (пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅ ls)
     function HandleReceivedData(const AData: string): Boolean;
 
     property CurrentPath: string read FCurrentPath;
@@ -91,16 +94,40 @@ begin
   FTimer.Enabled := False;
   FTimer.OnTimer := TimerHandler;
 
-  FListBox.OnDblClick := ListBoxDblClickHandler;
+  FRegex := TRegEx.Create('^([\-dlcbps])([rwx\-]{9})\s+(\d+)\s+(\S+)\s+(\S+)\s+([\d,]+)\s+(\w{3}\s+\d{1,2}\s+(?:\d{4}|\d{1,2}:\d{2}))\s+(.+)$');
+
+  if FListBox <> nil then
+  begin
+    FPrevListBoxDblClick := FListBox.OnDblClick;
+    FListBox.OnDblClick := ListBoxDblClickHandler;
+  end;
 end;
 
 destructor TFileManager.Destroy;
 begin
+  if FListBox <> nil then
+    FListBox.OnDblClick := FPrevListBoxDblClick;
+  ClearFileItems;
   FTimer.Free;
   inherited;
 end;
 
-// Нормализация пути (удаление . и ..)
+procedure TFileManager.ClearFileItems;
+var
+  I: Integer;
+  Obj: TObject;
+begin
+  if FListBox = nil then Exit;
+  for I := 0 to FListBox.Items.Count - 1 do
+  begin
+    Obj := FListBox.Items.Objects[I];
+    if Obj is TFileItem then
+      Obj.Free;
+  end;
+  FListBox.Clear;
+end;
+
+// пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ (пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ . пїЅ ..)
 function TFileManager.NormalizePath(const APath: string): string;
 var
   Parts: TArray<string>;
@@ -162,7 +189,7 @@ procedure TFileManager.SendCommand(const ACmd: string);
 begin
   if not Assigned(FSendProc) then
   begin
-    if Assigned(FOnError) then FOnError(Self, 'Функция отправки не назначена');
+    if Assigned(FOnError) then FOnError(Self, 'TFileManager.SendCommand: ' + 'пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ');
     Exit;
   end;
   FBuffer := '';
@@ -176,7 +203,7 @@ end;
 function TFileManager.HandleReceivedData(const AData: string): Boolean;
 begin
   Result := FWaitingForResponse;
-  if not Result then Exit; // игнорируем данные
+  if not Result then Exit; // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ
   FBuffer := FBuffer + AData;
   FLastReceived := Now;
   FTimer.Enabled := False;
@@ -200,7 +227,7 @@ begin
   except
     on E: Exception do
       if Assigned(FOnError) then
-        FOnError(Self, 'Ошибка парсинга: ' + E.Message);
+        FOnError(Self, 'TFileManager.ProcessBuffer: ' + 'пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ: ' + E.Message);
   end;
   FBuffer := '';
   FWaitingForResponse := False;
@@ -211,31 +238,29 @@ procedure TFileManager.ParseAndPopulateList(const AOutput: string);
 var
   Lines: TArray<string>;
   Line: string;
-  Regex: TRegex;
   Match: TMatch;
   Item: TFileItem;
   DirFlag: Char;
   SizeStr: string;
   SizeVal: Int64;
 begin
-  FListBox.Clear;
-  // Расширенное регулярное выражение:
-  // тип (включая l,c,b,p,s), права, ссылки, владелец, группа, размер (с запятой), дата, имя
-  Regex := TRegex.Create('^([\-dlcbps])([rwx\-]{9})\s+(\d+)\s+(\S+)\s+(\S+)\s+([\d,]+)\s+(\w{3}\s+\d{1,2}\s+(?:\d{4}|\d{1,2}:\d{2}))\s+(.+)$');
+  ClearFileItems;
+  // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ:
+  // пїЅпїЅпїЅ (пїЅпїЅпїЅпїЅпїЅпїЅпїЅ l,c,b,p,s), пїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅпїЅпїЅ (пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ), пїЅпїЅпїЅпїЅ, пїЅпїЅпїЅ
   Lines := AOutput.Split([#10, #13], TStringSplitOptions.ExcludeEmpty);
   for Line in Lines do
   begin
     if Line.StartsWith('total ') then Continue;
-    Match := Regex.Match(Line);
+    Match := FRegex.Match(Line);
     if Match.Success then
     begin
       DirFlag := Match.Groups[1].Value[1];
       SizeStr := Match.Groups[6].Value;
-      SizeStr := StringReplace(SizeStr, ',', '', [rfReplaceAll]); // удаляем запятую
+      SizeStr := StringReplace(SizeStr, ',', '', [rfReplaceAll]); // пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ
       SizeVal := StrToInt64Def(SizeStr, 0);
 
       Item := TFileItem.Create(
-        Match.Groups[8].Value,             // имя (включая ->)
+        Match.Groups[8].Value,             // пїЅпїЅпїЅ (пїЅпїЅпїЅпїЅпїЅпїЅпїЅ ->)
         DirFlag = 'd',
         SizeVal,
         Match.Groups[7].Value,
@@ -251,7 +276,7 @@ end;
 
 procedure TFileManager.UpdateUI;
 begin
-  // Здесь можно обновить внешний заголовок через событие, но ничего не делаем
+  // пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ
 end;
 
 procedure TFileManager.ListBoxDblClickHandler(Sender: TObject);

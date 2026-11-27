@@ -57,8 +57,6 @@ begin
 end;
 
 function TCodeSyntaxBootLogLight.CleanWord(const Word: string): string;
-var
-  I: Integer;
 begin
   Result := Word;
   while (Length(Result) > 0) and IsPunctuation(Result[Length(Result)]) do
@@ -320,7 +318,7 @@ begin
       end;
 
       // Обработка путей и ссылок
-      if (C < Line.Length) and (Line.Chars[C] in ['/', '\', 'h', 'H', 'f', 'F']) then
+      if (C < Line.Length) and (CharInSet(Line.Chars[C], ['/', '\', 'h', 'H', 'f', 'F'])) then
       begin
         var PathStart := C;
         var PathEnd := C;

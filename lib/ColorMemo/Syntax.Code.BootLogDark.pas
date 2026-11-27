@@ -9,6 +9,17 @@ uses
 type
   TCodeSyntaxBootLog = class(TCodeSyntax)
   private
+    FReTimeKernel: TRegEx;
+    FReTimeHMSShort: TRegEx;
+    FReTimeHMSDay: TRegEx;
+    FReTimeHMSDate: TRegEx;
+    FReIP: TRegEx;
+    FReMAC: TRegEx;
+    FReUrl: TRegEx;
+    FReWinPath: TRegEx;
+    FReUnixPath: TRegEx;
+    FReUnixPath1: TRegEx;
+    FReParentPath: TRegEx;
     FKeyWords: TKeyWords;
     FStringKey, FNumKey, FCommentKey, FErrorKey, FSuccessKey, FAddressKey: TKeyWord;
     FHexKey, FIPKey, FMemoryKey, FWarningKey, FPathKey, FTimeKey: TKeyWord;
@@ -21,31 +32,31 @@ type
   end;
 
 var
-  BootKeyWords : TArray<string> = ['U-Boot', 'U-BOOT', 'Linux', 'linux', 'kernel', 'booting', 'Boot', 'BOOT', 'Bootstrap',
-    'SPI-NOR', 'DDR', 'Memory', 'Size', 'CPU', 'PLL', 'MHz', 'MHz,', 'freq:',
-    'DRAM:', 'Flash:', 'Net:', 'USB', 'MTD', 'partitions', 'Initializing',
-    'Register', 'Driver', 'probe', 'Create', 'Start', 'start', 'Init', 'init'
-    , 'wifi', 'Wifi', 'WIFI', 'DHCP', 'TFTP', 'MMC', 'EMMC', 'SD', 'serial',
-    'model', 'vendor', 'version', 'firmware', 'firmware_version', 'Mode', 'MODE'
+  BootKeyWords : TArray<string> = ['u-boot', 'linux', 'kernel', 'booting', 'boot', 'bootstrap',
+    'spi-nor', 'ddr', 'memory', 'size', 'cpu', 'pll', 'mhz', 'freq:',
+    'dram:', 'flash:', 'net:', 'usb', 'mtd', 'partitions', 'initializing',
+    'register', 'driver', 'probe', 'create', 'start', 'init'
+    , 'dhcp', 'tftp', 'mmc', 'emmc', 'sd', 'serial',
+    'model', 'vendor', 'version', 'firmware', 'firmware_version', 'mode'
     ];
+                                //
+  ErrKeyWords : TArray<string> = ['error', 'failed', 'timeout',
+    'skip!', 'bug=', 'disable', 'deregistering', 'not found', 'not',
+    'taints', 'suppressed', 'can''t', 'can''t'];
 
-  ErrKeyWords : TArray<string> = ['Error', 'ERROR', 'Failed', 'FAILED','failed', 'Timeout', 'TIMEOUT',
-    'skip!', 'bug=', 'disable', 'Disabled', 'deregistering', 'not found', 'not',
-    'taints', 'Suppressed', 'can''t', 'Can''t'];
+  OKKeyWords : TArray<string> = ['done', 'ok', 'success', 'enabled', 'attached', 'finished',
+    'chosen', 'obtained', 'adding', 'registered', 'ready',
+     'accepted'];
 
-  OKKeyWords : TArray<string> = ['done', 'OK', 'ok', 'success', 'SUCCESS', 'enabled', 'attached', 'finished',
-    'chosen', 'obtained', 'adding', 'registered', 'Enabled', 'Start', 'ready',
-    'ACCEPTED', 'accepted'];
+  SysKeyWords : TArray<string> = ['gm8126', 'gm8128', 'faraday', 'ftmac110', 'ftdi210', 'fotg200',
+    'isp', 'h.264', 'mpeg4', 'mjpeg', 'mp4', 'jpeg', 'rtc', 'i2c', 'i2s', 'pwm',
+    'gpio', 'adc', 'dma', 'ehci', 'sdhci', 'ralink', 'wifi', 'eth0', 'eth1'] ;
 
-  SysKeyWords : TArray<string> = ['GM8126', 'GM8128', 'Faraday', 'FTMAC110', 'FTDI210', 'FOTG200',
-    'ISP', 'H.264', 'MPEG4', 'MJPEG', 'MP4', 'JPEG', 'RTC', 'I2C', 'I2S', 'PWM',
-    'GPIO', 'ADC', 'DMA', 'EHCI', 'USB', 'SDHCI', 'Ralink', 'WiFi', 'eth0', 'eth1'] ;
+  SpecKeyWords : TArray<string> = ['spi_nor', 'uboot', 'password'] ;
 
-  SpecKeyWords : TArray<string> = ['SPI_NOR', 'UBOOT', 'I2C', 'password', 'Password', 'PASSWORD'] ;
+  WarningWords : TArray<string> = ['warning', 'warn', 'alert'];
 
-  WarningWords : TArray<string> = ['Warning', 'WARNING', 'Warn', 'WARN', 'alert', 'ALERT'];
-
-  WhiteBoldWords : TArray<string> = ['Important', 'CRITICAL', 'Critical', 'ATTENTION', 'Attention'];
+  WhiteBoldWords : TArray<string> = ['important', 'critical', 'attention'];
 
 implementation
 
@@ -57,8 +68,6 @@ begin
 end;
 
 function TCodeSyntaxBootLog.CleanWord(const Word: string): string;
-var
-  I: Integer;
 begin
   Result := Word;
   // Удаляем пунктуацию в конце слова
@@ -178,10 +187,24 @@ begin
   FTimeKey := TKeyWord.Create;
   FTimeKey.Color := $FFFFB347;  // оранжевый
   FTimeKey.Font.Assign(FDefaultFont);
+
+  FReTimeKernel := TRegEx.Create('^\[\s*\d+\.\d+\]$', [roCompiled]);
+  FReTimeHMSShort := TRegEx.Create('^\[\d{2}:\d{2}:\d{2}\]$', [roCompiled]);
+  FReTimeHMSDay := TRegEx.Create('^\[\d{2}\s\d{2}:\d{2}:\d{2}\]$', [roCompiled]);
+  FReTimeHMSDate := TRegEx.Create('^\[\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}\]$', [roCompiled]);
+  FReIP := TRegEx.Create('\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b', [roCompiled]);
+  FReMAC := TRegEx.Create('^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$', [roCompiled]);
+  FReUrl := TRegEx.Create('^(https?|ftp)://', [roCompiled]);
+  FReWinPath := TRegEx.Create('^[a-zA-Z]:\\.*', [roCompiled]);  // Windows путь
+  FReUnixPath := TRegEx.Create('^/.*', [roCompiled]);  // Unix путь
+  FReUnixPath1 := TRegEx.Create('^\./.*', [roCompiled]);  // Относительный Unix путь
+  FReParentPath := TRegEx.Create('^\.\./.*', [roCompiled]);  // Относительный Unix путь
 end;
 
 destructor TCodeSyntaxBootLog.Destroy;
 begin
+  // TRegEx is a managed record: its compiled pattern is released automatically
+  // when the object is destroyed; no explicit Free is available or needed.
   FStringKey.Free;
   FNumKey.Free;
   FCommentKey.Free;
@@ -196,6 +219,72 @@ begin
   FTimeKey.Free;
   FKeyWords.Free;
   inherited;
+end;
+
+function IsUrlPrefix(const Line: string; C: Integer): Boolean;
+begin
+  // Check the scheme at the current token position, not only at line start.
+  Result :=
+    ((C + 7 <= Line.Length) and (Line.Substring(C, 7) = 'http://')) or
+    ((C + 8 <= Line.Length) and (Line.Substring(C, 8) = 'https://')) or
+    ((C + 6 <= Line.Length) and (Line.Substring(C, 6) = 'ftp://'));
+end;
+
+function IsWindowsPathPrefix(const Line: string; C: Integer): Boolean;
+begin
+  Result :=
+    (C + 2 < Line.Length) and
+    CharInSet(Line.Chars[C], ['a'..'z', 'A'..'Z']) and
+    (Line.Chars[C + 1] = ':') and
+    (Line.Chars[C + 2] = '\');
+end;
+
+function IsHexWord(const S: string): Boolean;
+var
+  I: Integer;
+  HasDigit: Boolean;
+begin
+  Result := False;
+
+  // Bare hex must be unambiguous: at least 4 hex characters and at least one
+  // digit, so ordinary words like 'bad', 'face' or 'dead' stay plain words.
+  // Explicit 0x... values are handled by the dedicated branch above.
+  if Length(S) < 4 then
+    Exit;
+
+  HasDigit := False;
+  for I := 1 to Length(S) do
+  begin
+    if CharInSet(S[I], ['0'..'9']) then
+      HasDigit := True
+    else if not CharInSet(S[I], ['a'..'f', 'A'..'F']) then
+      Exit;
+  end;
+
+  Result := HasDigit;
+end;
+
+function TryParseMemorySize(const S: string): Boolean;
+var
+  NumPart: string;
+  Value: Extended;
+begin
+  Result := False;
+
+  if S.tolower.EndsWith('gb') then
+    NumPart := S.Substring(0, S.Length - 2)
+  else if S.tolower.EndsWith('mb') then
+    NumPart := S.Substring(0, S.Length - 2)
+  else if S.tolower.EndsWith('kb') then
+    NumPart := S.Substring(0, S.Length - 2)
+  else if S.tolower.EndsWith('bytes') then
+    NumPart := S.Substring(0, S.Length - 5)
+  else
+    Exit;
+
+  NumPart := Trim(NumPart);
+
+  Result := TryStrToFloat(NumPart, Value);
 end;
 
 function TCodeSyntaxBootLog.GetAttributesForLine(const Line: string; const Index: Integer): TArray<TTextAttributedRangeData>;
@@ -236,10 +325,16 @@ begin
           Inc(TimeEnd); // Включаем закрывающую скобку
 
         var TimeStr := Line.Substring(TimeStart, TimeEnd - TimeStart);
-        if TRegEx.IsMatch(TimeStr, '^\[\s*\d+\.\d+\]$') or  // [    0.000000]
-           TRegEx.IsMatch(TimeStr, '^\[\d{2}:\d{2}:\d{2}\]$') or  // [03:00:27]
-           TRegEx.IsMatch(TimeStr, '^\[\d{2}\s\d{2}:\d{2}:\d{2}\]$') or  // [01 00:00:04]
-           TRegEx.IsMatch(TimeStr, '^\[\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}\]$') then  // [01-01 00:00:07]
+        if
+           FReTimeKernel.IsMatch(TimeStr) or
+           FReTimeHMSShort.IsMatch(TimeStr) or
+           FReTimeHMSDay.IsMatch(TimeStr) or
+           FReTimeHMSDate.IsMatch(TimeStr)
+//           TRegEx.IsMatch(TimeStr, '^\[\s*\d+\.\d+\]$') or  // [    0.000000]
+//           TRegEx.IsMatch(TimeStr, '^\[\d{2}:\d{2}:\d{2}\]$') or  // [03:00:27]
+//           TRegEx.IsMatch(TimeStr, '^\[\d{2}\s\d{2}:\d{2}:\d{2}\]$') or  // [01 00:00:04]
+//           TRegEx.IsMatch(TimeStr, '^\[\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}\]$') // [01-01 00:00:07]
+           then
         begin
           Result := Result + [
             TTextAttributedRangeData.Create(
@@ -282,7 +377,8 @@ begin
           Inc(IPEnd);
         end;
 
-        if TRegEx.IsMatch(TempBuf, '\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b') then
+//        if TRegEx.IsMatch(TempBuf, '\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b') then
+        if FReIP.IsMatch(TempBuf) then
         begin
           Result := Result + [
             TTextAttributedRangeData.Create(
@@ -307,7 +403,8 @@ begin
           Inc(MACEnd);
         end;
 
-        if TRegEx.IsMatch(TempBuf, '^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$') then
+//        if TRegEx.IsMatch(TempBuf, '^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$') then
+        if FReMAC.IsMatch(TempBuf) then
         begin
           Result := Result + [
             TTextAttributedRangeData.Create(
@@ -321,7 +418,12 @@ begin
       end;
 
       // Обработка путей и ссылок
-      if (C < Line.Length) and (Line.Chars[C] in ['/', '\', 'h', 'H', 'f', 'F']) then
+//      if (C < Line.Length) and (Line.Chars[C] in ['/', '\', 'h', 'H', 'f', 'F']) then
+      if (C < Line.Length) and
+         ((Line.Chars[C] = '/') or
+          (Line.Chars[C] = '\') or
+          IsUrlPrefix(Line, C) or
+          IsWindowsPathPrefix(Line, C)) then
       begin
         var PathStart := C;
         var PathEnd := C;
@@ -337,11 +439,11 @@ begin
         end;
 
         // Проверка на URL
-        if TRegEx.IsMatch(TempBuf, '^(https?|ftp)://') or
-           TRegEx.IsMatch(TempBuf, '^[a-zA-Z]:\\.*') or  // Windows путь
-           TRegEx.IsMatch(TempBuf, '^/.*') or  // Unix путь
-           TRegEx.IsMatch(TempBuf, '^\./.*') or  // Относительный Unix путь
-           TRegEx.IsMatch(TempBuf, '^\.\./.*') then  // Родительский каталог
+        if FReUrl.IsMatch(TempBuf) or
+           FReWinPath.IsMatch(TempBuf) or  // Windows путь
+           FReUnixPath.IsMatch(TempBuf) or  // Unix путь
+           FReUnixPath1.IsMatch(TempBuf) or  // Относительный Unix путь
+           FReParentPath.IsMatch(TempBuf) then  // Родительский каталог
         begin
           Result := Result + [
             TTextAttributedRangeData.Create(
@@ -371,7 +473,8 @@ begin
             )];
           end
           // HEX-значения (без 0x)
-          else if TRegEx.IsMatch(CleanBuf, '^[0-9a-fA-F]{4,}$') then
+//          else if TRegEx.IsMatch(CleanBuf, '^[0-9a-fA-F]{4,}$') then
+          else if IsHexWord(CleanBuf) then
           begin
             Result := Result + [TTextAttributedRangeData.Create(
               TTextRange.Create(C - Buf.Length, Buf.Length),
@@ -379,7 +482,7 @@ begin
             )];
           end
           // Ключевые слова (без учета регистра)
-          else if FKeyWords.FindWord(CleanBuf.ToUpper, KeyWord) then
+          else if FKeyWords.FindWord(CleanBuf, KeyWord) then
           begin
             Result := Result + [TTextAttributedRangeData.Create(
               TTextRange.Create(C - Buf.Length, Buf.Length),
@@ -387,9 +490,10 @@ begin
             )];
           end
           // Размеры памяти
-          else if (CleanBuf.Contains('MB') or CleanBuf.Contains('KB') or
-                   CleanBuf.Contains('GB') or CleanBuf.Contains('Bytes') or
-                   CleanBuf.Contains('kB') or CleanBuf.Contains('Kb')) then
+//          else if (CleanBuf.Contains('MB') or CleanBuf.Contains('KB') or
+//                   CleanBuf.Contains('GB') or CleanBuf.Contains('Bytes') or
+//                   CleanBuf.Contains('kB') or CleanBuf.Contains('Kb')) then
+          else if (TryParseMemorySize(CleanBuf)) then
           begin
             var NumPart := CleanBuf;
             var TestValue: Extended;

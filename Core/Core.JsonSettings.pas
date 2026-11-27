@@ -2,15 +2,15 @@ unit Core.JsonSettings;
 
 ////////////////////////////////////////////////////////////////////////////////
 //                                                                            //
-//  Модуль сохранения настроек в JSON файл                                    //
+//  пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ JSON пїЅпїЅпїЅпїЅ                                    //
 //                                                                            //
-//  Практически полностью написан нейросетью DeepSeek и вставлен в проект     //
-//  TermiCOM, допилен мной до рабочего состояния                              //
+//  пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ DeepSeek пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅ     //
+//  TermiCOM, пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ                              //
 //                                                                            //
-//  Date:        Авг-2025                                                     //
-//  Промпт писал: Асылгарев Сергей, serj.temp@mail.ru, @Serjone123            //
+//  Date:        пїЅпїЅпїЅ-2025                                                     //
+//  пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ: пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ, serj.temp@mail.ru, @Serjone123            //
 //                                                                            //
-//  Copyright:   (c) 2025, Асылгарев Сергей                                   //
+//  Copyright:   (c) 2025, пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ                                   //
 //                                                                            //
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -30,7 +30,7 @@ type
     constructor Create(const AFileName: string);
     destructor Destroy; override;
 
-    // Методы для работы с настройками
+    // пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
     procedure SetValue(const AName: string; AValue: Integer); overload;
     procedure SetValue(const AName: string; AValue: Boolean); overload;
     procedure SetValue(const AName: string; const AValue: string); overload;
@@ -42,7 +42,7 @@ type
     function GetValue(const AName: string; const Default: string): string; overload;
     function GetValue(const AName: string; Default: Double): Double; overload;
 
-    // Дополнительные методы
+    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ
     procedure DeleteValue(const AName: string);
     function ValueExists(const AName: string): Boolean;
     procedure Clear;
@@ -55,14 +55,25 @@ begin
   inherited Create;
   FFileName := AFileName;
   FJsonObject := TJSONObject.Create;
-  LoadFromFile;
+  try
+    LoadFromFile;
+  except
+    // РїРѕРІСЂРµР¶РґС‘РЅРЅС‹Р№ РёР»Рё РЅРµРґРѕСЃС‚СѓРїРЅС‹Р№ С„Р°Р№Р» РЅРµ РґРѕР»Р¶РµРЅ РјРµС€Р°С‚СЊ Р·Р°РїСѓСЃРєСѓ
+  end;
 end;
 
 destructor TJsonSettings.Destroy;
 begin
-  SaveToFile;
-  FJsonObject.Free;
-  inherited;
+  try
+    try
+      SaveToFile;
+    except
+      // РІС‹С…РѕРґРёРј Р±РµР· РёСЃРєР»СЋС‡РµРЅРёСЏ РґР°Р¶Рµ РµСЃР»Рё РєР°С‚Р°Р»РѕРі РЅРµРґРѕСЃС‚СѓРїРµРЅ РґР»СЏ Р·Р°РїРёСЃРё
+    end;
+  finally
+    FreeAndNil(FJsonObject);
+    inherited;
+  end;
 end;
 
 procedure TJsonSettings.LoadFromFile;
@@ -90,11 +101,11 @@ procedure TJsonSettings.SaveToFile;
 var
   JsonText: string;
 begin
-  JsonText := FJsonObject.Format(2); // Форматирование с отступами
+  JsonText := FJsonObject.Format(2); // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
   TFile.WriteAllText(FFileName, JsonText, TEncoding.UTF8);
 end;
 
-// Методы для установки значений
+// пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
 procedure TJsonSettings.SetValue(const AName: string; AValue: Integer);
 begin
   FJsonObject.RemovePair(AName).Free;
@@ -119,7 +130,7 @@ begin
   FJsonObject.AddPair(AName, TJSONNumber.Create(AValue));
 end;
 
-// Методы для получения значений
+// пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
 function TJsonSettings.GetValue(const AName: string; Default: Integer): Integer;
 var
   Pair: TJSONPair;
@@ -176,7 +187,7 @@ begin
 
 end;
 
-// Дополнительные методы
+// пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ
 procedure TJsonSettings.DeleteValue(const AName: string);
 begin
   FJsonObject.RemovePair(AName).Free;

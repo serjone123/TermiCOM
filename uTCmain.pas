@@ -43,7 +43,7 @@ uses
 , COMPortsList
 , HexByteStr
 , Core.CommandHistory, System.Actions, FMX.ActnList
-, ScriptExec
+, ScriptExec, System.SyncObjs
   ;
 
 type
@@ -132,14 +132,6 @@ type
     tiScript: TTabItem;
     mmScript: TMemo;
     StyleBook1: TStyleBook;
-    gbAutoanswer: TGroupBox;
-    lbAutoanswer: TListBox;
-    edAutoanswer: TEdit;
-    ColorAnimation2: TColorAnimation;
-    btAutoanswerDelete: TButton;
-    Layout1: TLayout;
-    btAutoanswerAdd: TButton;
-    btAutoanswerUpdate: TButton;
     Label1: TLabel;
     cbColorMemo: TCheckBox;
     edSendStr: TEdit;
@@ -172,12 +164,12 @@ type
     cbActivScript: TCheckBox;
     Layout4: TLayout;
     btScriptApply: TButton;
+    cbScript: TComboBox;
     btSaveScript: TButton;
+    Button1: TButton;
     procedure actCloseComPortExecute(Sender: TObject);
     procedure actDeleteHistoryItemExecute(Sender: TObject);
     procedure actOpenComPortExecute(Sender: TObject);
-    procedure btAutoanswerDeleteClick(Sender: TObject);
-    procedure btAutoanswerUpdateClick(Sender: TObject);
     procedure cbSelectComPortEnter(Sender: TObject);
     procedure btOpenPortClick(Sender: TObject);
     procedure cbSelectComPortClosePopup(Sender: TObject);
@@ -193,7 +185,6 @@ type
     procedure btSaveClick(Sender: TObject);
     procedure Button2Click(Sender: TObject);
     procedure Button3Click(Sender: TObject);
-    procedure btAutoanswerAddClick(Sender: TObject);
     procedure btMacroDelClick(Sender: TObject);
     procedure btMacroAddClick(Sender: TObject);
     procedure btMacroUpdateClick(Sender: TObject);
@@ -202,8 +193,6 @@ type
     procedure DropDownEditButton1Click(Sender: TObject);
     procedure edSendStrKeyUp(Sender: TObject; var Key: Word; var KeyChar: WideChar;
         Shift: TShiftState);
-    procedure lbAutoanswerItemClick(const Sender: TCustomListBox; const Item:
-        TListBoxItem);
     procedure lbHistoryItemClick(const Sender: TCustomListBox; const Item:
         TListBoxItem);
     procedure lbHistoryMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Single);
@@ -238,9 +227,19 @@ type
     procedure mmScriptMouseWheel(Sender: TObject; Shift: TShiftState;
       WheelDelta: Integer; var Handled: Boolean);
     procedure btSaveScriptClick(Sender: TObject);
+    procedure cbScriptChange(Sender: TObject);
+    procedure Button1Click(Sender: TObject);
+    procedure cbBaudKeyDown(Sender: TObject; var Key: Word;
+      var KeyChar: WideChar; Shift: TShiftState);
   private
     ScriptTester: TSScript;
     fMemoUpdating: boolean;
+    fDestroying: boolean;
+    FLogLock: TCriticalSection;
+    FPendingLogs: TStringList;
+    FScriptFiles: TStringList;
+    FCurrentScriptFile: string;
+    FLoadingScript: Boolean;
     FM:TFileManager;
     FCommandHistory: TCommandHistory;
     procedure DoSendCommand(Sender: TObject);
@@ -251,13 +250,19 @@ type
     procedure SendStr(strWrite: string);
     procedure SendBytes(Bytes: TBytes);
     procedure AddHistory(CB: TComboEdit; DoClear: boolean = true);
-    procedure RefreshAutoanswer;
     /////// FileManager
     procedure FileManagerDirectoryChanged(Sender: TObject; const APath: string);
     procedure FileManagerFileSelected(Sender: TObject; const AFileName: string);
     procedure FileManagerError(Sender: TObject; const AError: string);
     procedure Log(const S: string);
+    procedure ShowError(const AWhere: string; E: Exception);
+    procedure DrainPendingLogs(AForce: Boolean = False);
     procedure OnScriptError(ACol, ALine: cardinal; ErrMsg: string);
+    procedure RefreshScriptList;
+    procedure InstallExampleScripts;
+    procedure InitScriptSelection;
+    procedure SaveCurrentScript;
+    procedure ApplyScriptText;
   public
     { Public declarations }
   end;
@@ -265,7 +270,6 @@ type
 var
   fmTermiCOM: TfmTermiCOM;
   GComPort : TComPort;
-  SS:TStringStream  ;
 //  isChanged: boolean;
   Settings: TJsonSettings;
 implementation
@@ -275,6 +279,220 @@ uses
 
 {$R *.fmx}
 
+const
+  ScriptSubDir = 'Scripts';
+  UserScriptFileName = 'autoanswerscript.pas';
+  LegacyScriptFileName = 'autoanswerscript.txt';
+  ExampleEchoFileName = 'Example_Echo.pas';
+  ExampleTelemetryFileName = 'Example_Telemetry.pas';
+
+  ExampleEchoScript =
+    'program ExampleEcho;' + sLineBreak +
+    '' + sLineBreak +
+    '// Demo: echo and a simple command menu.' + sLineBreak +
+    '// Commands: help, ping, echo TEXT, upper TEXT' + sLineBreak +
+    '' + sLineBreak +
+    'var' + sLineBreak +
+    '  Cmd: string;' + sLineBreak +
+    '' + sLineBreak +
+    'begin' + sLineBreak +
+    '  Cmd := LowerCase(Trim(InputData));' + sLineBreak +
+    '' + sLineBreak +
+    '  if (Cmd = ''help'') or (Cmd = ''?'') then' + sLineBreak +
+    '    OutputData := ''Example Echo''#13#10 +' + sLineBreak +
+    '      ''ping        - reply pong''#13#10 +' + sLineBreak +
+    '      ''echo TEXT   - repeat TEXT''#13#10 +' + sLineBreak +
+    '      ''upper TEXT  - uppercase TEXT''#13#10' + sLineBreak +
+    '  else if Cmd = ''ping'' then' + sLineBreak +
+    '    OutputData := ''pong''#13#10' + sLineBreak +
+    '  else if Pos(''echo '', Cmd) = 1 then' + sLineBreak +
+    '    OutputData := Copy(InputData, 6, Length(InputData) - 5) + #13#10' + sLineBreak +
+    '  else if Pos(''upper '', Cmd) = 1 then' + sLineBreak +
+    '    OutputData := UpperCase(Copy(InputData, 7, Length(InputData) - 6)) + #13#10' + sLineBreak +
+    '  else' + sLineBreak +
+    '    OutputData := ''Unknown command. Type help.''#13#10;' + sLineBreak +
+    'end.' + sLineBreak;
+
+  ExampleTelemetryScript =
+    'program ExampleTelemetry;' + sLineBreak +
+    '' + sLineBreak +
+    '// Demo: a small telemetry device.' + sLineBreak +
+    '// Commands: help, *IDN?, VOLT?, CURR?, TEMP?, CNT?, *ERR?' + sLineBreak +
+    '' + sLineBreak +
+    'var' + sLineBreak +
+    '  S: string;' + sLineBreak +
+    '  Counter: Integer;' + sLineBreak +
+    '' + sLineBreak +
+    'begin' + sLineBreak +
+    '  S := UpperCase(Trim(InputData));' + sLineBreak +
+    '' + sLineBreak +
+    '  if (S = ''HELP'') or (S = ''?'') then' + sLineBreak +
+    '    OutputData := ''Example Telemetry''#13#10 +' + sLineBreak +
+    '      ''*IDN?   - identification''#13#10 +' + sLineBreak +
+    '      ''VOLT?   - voltage, V''#13#10 +' + sLineBreak +
+    '      ''CURR?   - current, A''#13#10 +' + sLineBreak +
+    '      ''TEMP?   - temperature, C''#13#10 +' + sLineBreak +
+    '      ''CNT?    - request counter''#13#10 +' + sLineBreak +
+    '      ''*ERR?   - last error''#13#10' + sLineBreak +
+    '  else if Pos(''*IDN?'', S) > 0 then' + sLineBreak +
+    '    OutputData := ''TermiCOM,Example Telemetry,1.0,DEMO''#13#10' + sLineBreak +
+    '  else if Pos(''VOLT?'', S) > 0 then' + sLineBreak +
+    '    OutputData := ''12.34''#13#10' + sLineBreak +
+    '  else if Pos(''CURR?'', S) > 0 then' + sLineBreak +
+    '    OutputData := ''0.56''#13#10' + sLineBreak +
+    '  else if Pos(''TEMP?'', S) > 0 then' + sLineBreak +
+    '    OutputData := ''36.6''#13#10' + sLineBreak +
+    '  else if Pos(''CNT?'', S) > 0 then' + sLineBreak +
+    '  begin' + sLineBreak +
+    '    Counter := Counter + 1;' + sLineBreak +
+    '    OutputData := IntToStr(Counter) + #13#10;' + sLineBreak +
+    '  end' + sLineBreak +
+    '  else if Pos(''*ERR?'', S) > 0 then' + sLineBreak +
+    '    OutputData := ''0,"No error"''#13#10' + sLineBreak +
+    '  else' + sLineBreak +
+    '    OutputData := ''ERROR: unknown command''#13#10;' + sLineBreak +
+    'end.' + sLineBreak;
+
+// Все пользовательские скрипты лежат в одной папке рядом с программой.
+function ScriptPath(const AFileName: string): string;
+begin
+  Result := ScriptSubDir + PathDelim + AFileName;
+end;
+
+function ScriptDisplayName(const AFileName: string): string;
+begin
+  if SameText(AFileName, UserScriptFileName) then
+    Result := 'Мой рабочий скрипт'
+  else if SameText(AFileName, ExampleEchoFileName) then
+    Result := 'Пример: эхо и меню'
+  else if SameText(AFileName, ExampleTelemetryFileName) then
+    Result := 'Пример: телеметрия'
+  else
+    Result := ChangeFileExt(ExtractFileName(AFileName), '');
+end;
+
+// Подпись источника ошибки: функция + класс исключения + сообщение.
+function ErrorText(const AWhere: string; E: Exception): string;
+begin
+  if E = nil then
+    Result := AWhere
+  else
+    Result := AWhere + ': ' + E.ToString;
+end;
+
+// Файлы программы всегда рядом с exe, но если каталог только для чтения
+// (Program Files/UAC), сохраняем в домашнем каталоге пользователя.
+function AppDataFileName(const AFileName: string): string;
+var
+  ExeDir, LocalDir, TestFile: string;
+begin
+  ExeDir := IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)));
+  Result := ExeDir + AFileName;
+  try
+    ForceDirectories(ExtractFilePath(Result));
+  except
+    // каталог может быть недоступен — тогда fallback ниже
+  end;
+
+  TestFile := ExeDir + '.termicom_write_test';
+  try
+    TFile.WriteAllText(TestFile, '');
+    TFile.Delete(TestFile);
+    Exit;
+  except
+    // каталог недоступен для записи — пробуем домашний
+  end;
+
+  LocalDir := IncludeTrailingPathDelimiter(GetHomePath) + '.termicom' + PathDelim;
+  try
+    ForceDirectories(LocalDir);
+  except
+    // если и тут не получилось, SaveToFile просто ничего не сделает
+  end;
+  Result := LocalDir + AFileName;
+end;
+
+procedure SafeLoadStrings(AStrings: TStrings; const AFileName: string);
+var
+  FileName: string;
+begin
+  FileName := AppDataFileName(AFileName);
+  if TFile.Exists(FileName) then
+    try
+      AStrings.LoadFromFile(FileName);
+    except
+      // повреждённый файл не должен мешать запуску
+    end;
+end;
+
+procedure SafeSaveStrings(AStrings: TStrings; const AFileName: string);
+var
+  FileName: string;
+begin
+  FileName := AppDataFileName(AFileName);
+  try
+    ForceDirectories(ExtractFilePath(FileName));
+    AStrings.SaveToFile(FileName);
+  except
+    // выходим без исключения даже при отсутствии прав
+  end;
+end;
+
+function ScriptDirPath: string;
+begin
+  Result := IncludeTrailingPathDelimiter(AppDataFileName(ScriptSubDir));
+end;
+
+// Примеры устанавливаются только при отсутствии файла: пользовательские
+// правки и созданные скрипты никогда не перезаписываются.
+procedure SaveTextFileIfMissing(const AFileName, AText: string);
+var
+  Strings: TStringList;
+begin
+  if TFile.Exists(AppDataFileName(ScriptPath(AFileName))) then
+    Exit;
+
+  Strings := TStringList.Create;
+  try
+    Strings.Text := AText;
+    SafeSaveStrings(Strings, ScriptPath(AFileName));
+  finally
+    Strings.Free;
+  end;
+end;
+
+// Первый запуск после перехода на .pas: берём старый скрипт из .txt,
+// сохраняем его в Scripts/ и оставляем исходный файл на месте.
+procedure MigrateLegacyScript(AStrings: TStrings);
+var
+  NewName, OldName: string;
+begin
+  NewName := AppDataFileName(ScriptPath(UserScriptFileName));
+  if not TFile.Exists(NewName) then
+  begin
+    OldName := IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0))) +
+      LegacyScriptFileName;
+    if not TFile.Exists(OldName) then
+      OldName := AppDataFileName(LegacyScriptFileName);
+
+    if TFile.Exists(OldName) then
+      try
+        AStrings.LoadFromFile(OldName);
+        SafeSaveStrings(AStrings, ScriptPath(UserScriptFileName));
+        Exit;
+      except
+        // повреждённый старый файл не мешает запуску
+      end;
+  end;
+  SafeLoadStrings(AStrings, ScriptPath(UserScriptFileName));
+end;
+
+procedure LoadScriptStrings(AStrings: TStrings; const AFileName: string);
+begin
+  AStrings.Clear;
+  SafeLoadStrings(AStrings, ScriptPath(AFileName));
+end;
+
 procedure TfmTermiCOM.FileManagerDirectoryChanged(Sender: TObject;
   const APath: string);
 begin
@@ -283,7 +501,8 @@ end;
 
 procedure TfmTermiCOM.FileManagerError(Sender: TObject; const AError: string);
 begin
-  lbStatus.Text := ('Ошибка: ' + AError);
+  lbStatus.Text := 'TFileManager: ' + AError;
+  Log(lbStatus.Text);
 end;
 
 procedure TfmTermiCOM.FileManagerFileSelected(Sender: TObject;
@@ -299,10 +518,15 @@ end;
 
 procedure TfmTermiCOM.FormCreate(Sender: TObject);
 var
-  i: integer;
   sComPort: string; //Порт при запуске программы
 begin
   fMemoUpdating:= false;
+  fDestroying := False;
+  FLogLock := TCriticalSection.Create;
+  FPendingLogs := TStringList.Create;
+  FScriptFiles := TStringList.Create;
+  FCurrentScriptFile := '';
+  FLoadingScript := False;
 
   Memo1.ScrollAnimation := TBehaviorBoolean.True;
 //   Setting the default syntax and fonts
@@ -310,7 +534,6 @@ begin
   self.Caption:= 'TermiCOM '+FileVersion(Paramstr(0)) ;
 
   TabControl.TabIndex:=0;
-  SS:=TStringStream.Create  ;
 
   CB:= TCircularBuffer.Create(1048576, 256);
 
@@ -321,7 +544,7 @@ begin
   cbSelectComPort.Items.Text:= TComPort.GetPorts;
   cbSelectComPortClosePopup(self) ;
 
-  Settings := TJsonSettings.Create(extractFilePath(ParamStr(0)) + 'settings.json');
+  Settings := TJsonSettings.Create(AppDataFileName('settings.json'));
 
   cbColorMemo.IsChecked := Settings.GetValue('ColorMemo', true);
 //                                             and cbColorMemo.IsChecked
@@ -340,7 +563,9 @@ begin
   if (mmScript.Presentation is TRichEditStyled)  then
     begin
       TRichEditStyled(mmScript.Presentation).SetCodeSyntaxName('pascal', mmScript.Font, mmScript.FontColor);
-      TRichEditStyled(mmScript.Presentation).ErrorLine := 10;
+      // номер строки ошибки выставляется в OnScriptError
+      TRichEditStyled(mmScript.Presentation).ShowError := True;
+      TRichEditStyled(mmScript.Presentation).ErrorLine := 0;
     end ;
 
 
@@ -352,6 +577,8 @@ begin
   cbScroll.IsChecked      := Settings.GetValue('Scroll', true);
   cbHEX.IsChecked         := Settings.GetValue('HEX', true);
   cbActivScript.IsChecked := Settings.GetValue('ActivScript', true);
+
+  lyMacroButtons.visible := Settings.GetValue('ShowMacroButtons', true);
 
   cbSendEnt.IsChecked:= Settings.GetValue('SendEnt', true);
   var ScriptScale:=    Settings.GetValue('ScriptScale', 1.0);
@@ -366,28 +593,14 @@ begin
   FCommandHistory := TCommandHistory.Create(edSendStr, 1000);
   FCommandHistory.OnSendCommand := DoSendCommand;
 
-  lbAutoanswer.Items.Clear;
-  if TFile.Exists(extractFilePath(ParamStr(0)) + 'autoanswer.txt') then
-  begin
-    lbAutoanswer.Items.LoadFromFile(extractFilePath(ParamStr(0)) + 'autoanswer.txt');
-  end;
-
   lbMacroButtons.Items.Clear;
-  if TFile.Exists(extractFilePath(ParamStr(0)) + 'macros.txt') then
-  begin
-    lbMacroButtons.Items.LoadFromFile(extractFilePath(ParamStr(0)) + 'macros.txt');
-  end;
+  SafeLoadStrings(lbMacroButtons.Items, 'macros.txt');
 
-  if TFile.Exists(extractFilePath(ParamStr(0)) + 'sendhistory.txt') then
-  begin
-    FCommandHistory.History.LoadFromFile(extractFilePath(ParamStr(0)) + 'sendhistory.txt');
-    lbHistory.Items.Assign(FCommandHistory.History);
-  end;
+  SafeLoadStrings(FCommandHistory.History, 'sendhistory.txt');
+  lbHistory.Items.Assign(FCommandHistory.History);
 
-  if TFile.Exists(extractFilePath(ParamStr(0)) + 'autoanswerscript.txt') then
-  begin
-    mmScript.Lines.LoadFromFile(extractFilePath(ParamStr(0)) + 'autoanswerscript.txt');
-  end;
+  MigrateLegacyScript(mmScript.Lines);
+  InstallExampleScripts;
 
   FM:=TFileManager.Create(lbBrowser, SendStr);
 
@@ -397,56 +610,201 @@ begin
 
   ScriptTester:= TSScript.Create;
   ScriptTester.OnCompileError:=OnScriptError;
+
+  InitScriptSelection;
 end;
 
 procedure TfmTermiCOM.FormDestroy(Sender: TObject);
-var
-  i: integer;
 begin
-  ScriptTester.Free ;
-  SS.Free ;
-  CB.Free ;
-   if assigned(GComPort) then
+  fDestroying := True;
+  tmUpdateCOMData.Enabled := False;
+
+  // сначала останавливаем поток чтения и только потом освобождаем его буфер
+  FreeAndNil(GComPort);
+  // после остановки потока новые записи в лог уже невозможны
+  DrainPendingLogs(True);
+
+  SaveCurrentScript;
+  SafeSaveStrings(lbMacroButtons.Items, 'macros.txt');
+  SafeSaveStrings(FCommandHistory.History, 'sendhistory.txt');
+
+  Settings.SetValue('Baud', cbBaud.Text);
+  Settings.SetValue('CharToSend', integer(trunc(nbCharToSend.Value)));
+  Settings.SetValue('RepeatTime', integer(trunc(nbRepeatTime.Value)));
+  Settings.SetValue('Scroll', cbScroll.IsChecked);
+  Settings.SetValue('HEX', cbHEX.IsChecked);
+  Settings.SetValue('SendEnt', cbSendEnt.IsChecked);
+  Settings.SetValue('ActivScript', cbActivScript.IsChecked);
+  Settings.SetValue('ShowMacroButtons', lyMacroButtons.Visible);
+  Settings.SetValue('ComPort', cbSelectComPort.Text);
+  Settings.SetValue('ColorMemo', cbColorMemo.IsChecked);
+  Settings.SetValue('ScriptScale', mmScript.Scale.Y);
+  Settings.SetValue('ScriptFile', FCurrentScriptFile);
+  FreeAndNil(Settings);
+
+  FreeAndNil(FCommandHistory);
+  FreeAndNil(FM);
+  FreeAndNil(ScriptTester);
+  FreeAndNil(FScriptFiles);
+  FreeAndNil(CB);
+  FreeAndNil(FPendingLogs);
+  FreeAndNil(FLogLock);
+end;
+
+procedure TfmTermiCOM.InstallExampleScripts;
+begin
+  SaveTextFileIfMissing(ExampleEchoFileName, ExampleEchoScript);
+  SaveTextFileIfMissing(ExampleTelemetryFileName, ExampleTelemetryScript);
+end;
+
+procedure TfmTermiCOM.RefreshScriptList;
+var
+  Dir, Path, Name, SortKey: string;
+  Sorted: TStringList;
+begin
+  FScriptFiles.Clear;
+  Dir := ScriptDirPath;
+  try
+    ForceDirectories(Dir);
+  except
+    // если папка недоступна, список просто останется пустым
+  end;
+
+  Sorted := TStringList.Create;
+  try
+    Sorted.Duplicates := dupIgnore;
+    Sorted.Sorted := True;
+    for Path in TDirectory.GetFiles(Dir, '*.pas') do
     begin
-      tmUpdateCOMData.Enabled:= false;
-      FreeAndNil(GComPort) ;
+      Name := ExtractFileName(Path);
+      if SameText(Name, UserScriptFileName) then
+        SortKey := '0_' + Name
+      else if SameText(Name, ExampleEchoFileName) then
+        SortKey := '1_' + Name
+      else if SameText(Name, ExampleTelemetryFileName) then
+        SortKey := '2_' + Name
+      else
+        SortKey := '9_' + Name;
+      Sorted.Add(SortKey);
     end;
 
+    cbScript.Items.BeginUpdate;
+    try
+      cbScript.Items.Clear;
+      for SortKey in Sorted do
+      begin
+        Name := Copy(SortKey, 3, MaxInt);
+        FScriptFiles.Add(Name);
+        cbScript.Items.Add(ScriptDisplayName(Name));
+      end;
+    finally
+      cbScript.Items.EndUpdate;
+    end;
+  finally
+    Sorted.Free;
+  end;
+end;
 
-   Settings.SetValue('Baud', cbBaud.Text);
-   Settings.SetValue('CharToSend', integer(trunc(nbCharToSend.Value)));
-   Settings.SetValue('RepeatTime', integer(trunc(nbRepeatTime.Value)));
-   Settings.SetValue('Scroll', cbScroll.IsChecked);
-   Settings.SetValue('HEX', cbHEX.IsChecked);
-   Settings.SetValue('SendEnt', cbSendEnt.IsChecked);
-   Settings.SetValue('ActivScript', cbActivScript.IsChecked);
+procedure TfmTermiCOM.InitScriptSelection;
+var
+  SavedFile: string;
+  Index: Integer;
+begin
+  FLoadingScript := True;
+  try
+    RefreshScriptList;
 
-   Settings.SetValue('ComPort', cbSelectComPort.Text);
+    SavedFile := ExtractFileName(Settings.GetValue('ScriptFile', UserScriptFileName));
+    Index := FScriptFiles.IndexOf(SavedFile);
+    if Index < 0 then
+      Index := FScriptFiles.IndexOf(UserScriptFileName);
+    if (Index < 0) and (FScriptFiles.Count > 0) then
+      Index := 0;
 
-   Settings.SetValue('ColorMemo', cbColorMemo.IsChecked);
-   Settings.SetValue('ScriptScale', mmScript.Scale.Y);
+    if Index >= 0 then
+    begin
+      cbScript.ItemIndex := Index;
+      FCurrentScriptFile := FScriptFiles[Index];
+      LoadScriptStrings(mmScript.Lines, FCurrentScriptFile);
+    end
+    else
+    begin
+      cbScript.ItemIndex := -1;
+      FCurrentScriptFile := '';
+      mmScript.Lines.Clear;
+    end;
+    Settings.SetValue('ScriptFile', FCurrentScriptFile);
+  finally
+    FLoadingScript := False;
+  end;
+end;
 
-   Settings.Free ;
-   lbAutoanswer.Items.SaveToFile(extractFilePath(ParamStr(0))      + 'autoanswer.txt') ;
-   lbMacroButtons.Items.SaveToFile(extractFilePath(ParamStr(0))    + 'macros.txt') ;
-   FCommandHistory.History.SaveToFile(extractFilePath(ParamStr(0)) + 'sendhistory.txt') ;
-   FCommandHistory.Free;
+procedure TfmTermiCOM.SaveCurrentScript;
+begin
+  if FCurrentScriptFile = '' then
+    Exit;
+  SafeSaveStrings(mmScript.Lines, ScriptPath(FCurrentScriptFile));
+end;
 
-   mmScript.Lines.SaveToFile(extractFilePath(ParamStr(0))      + 'autoanswerscript.txt')
+procedure TfmTermiCOM.ApplyScriptText;
+begin
+  if ScriptTester = nil then
+    Exit;
 
+  if not ScriptTester.Compile(mmScript.Text) then
+  begin
+    lbStatus.Text := 'Скрипт не скомпилирован: ' +
+      ScriptDisplayName(FCurrentScriptFile);
+    Exit;
+  end;
+
+  if Assigned(GComPort) then
+  begin
+    // прервать текущий вызов обработчика, чтобы перекомпиляция не ждала
+    if GComPort.ReadThread <> nil then
+      GComPort.ReadThread.SScript.Stop;
+    GComPort.Script := mmScript.Text;
+  end;
+
+  lbStatus.Text := 'Скрипт применён: ' + ScriptDisplayName(FCurrentScriptFile);
 end;
 
 procedure TfmTermiCOM.DoSendCommand(Sender: TObject);
 var
-  cmd: string;
+  Cmd, Err: string;
+  Bytes: TBytes;
+  IsHex: Boolean;
 begin
-  cmd := edSendStr.Text;
-  if cmd.Trim = '' then Exit;
+  Cmd := edSendStr.Text;
+  if Cmd.Trim = '' then Exit;
+
+  // Явный префикс или разделители означают HEX; plain "DEADBEEF" остаётся текстом.
+  IsHex := LooksLikeHexInput(Cmd);
+  if IsHex then
+  begin
+    if not TryParseHexBytes(Cmd, Bytes, Err) then
+    begin
+      lbStatus.Text := 'HEX: ' + Err;
+      Log(lbStatus.Text);
+      Exit;
+    end;
+    if cbSendEnt.IsChecked then
+    begin
+      SetLength(Bytes, Length(Bytes) + 1);
+      Bytes[High(Bytes)] := 10;
+    end;
+  end;
 
   // Добавляем команду в историю (автоматически перемещает повторные наверх)
-  FCommandHistory.AddCommand(cmd);
+  FCommandHistory.AddCommand(Cmd);
 
-  SendStr(edSendStr.Text);
+  if IsHex then
+  begin
+    SendBytes(Bytes);
+    lbStatus.Text := 'Отправлено ' + Length(Bytes).ToString + ' байт HEX';
+  end
+  else
+    SendStr(Cmd);
 
   edSendStr.SetFocus;
 
@@ -454,7 +812,6 @@ begin
   edSendStr.Text := '';
   lbHistory.Items.Assign(FCommandHistory.History);
 end;
-
 procedure TfmTermiCOM.AddHistory(CB: TComboEdit; DoClear: boolean);
 begin
 
@@ -467,27 +824,6 @@ begin
     CB.Text:='';
 end;
 
-procedure TfmTermiCOM.btAutoanswerDeleteClick(Sender: TObject);
-begin
-  if lbAutoanswer.ItemIndex=-1 then exit;
-  lbAutoanswer.Items.Delete(lbAutoanswer.ItemIndex)  ;
-  RefreshAutoanswer
-end;
-
-procedure TfmTermiCOM.btAutoanswerUpdateClick(Sender: TObject);
-begin
-  if lbAutoanswer.ItemIndex=-1 then exit;
-  lbAutoanswer.ListItems[lbAutoanswer.ItemIndex].Text:=edAutoanswer.Text;
-  RefreshAutoanswer
-end;
-
-procedure TfmTermiCOM.btAutoanswerAddClick(Sender: TObject);
-begin
-  var idx := lbAutoanswer.Items.Add(edAutoanswer.Text);
-  lbAutoanswer.ListItems[idx].IsChecked:= true;
-  RefreshAutoanswer;
-end;
-
 procedure TfmTermiCOM.btSendClick(Sender: TObject);
 begin
   DoSendCommand(Sender);
@@ -495,14 +831,26 @@ end;
 
 procedure TfmTermiCOM.btSendHexClick(Sender: TObject);
 var
-  arrBytes: array of Byte;
-  i, vHexPos: Integer;
-  sHexByte: string;
+  Bytes: TBytes;
+  Err: string;
 begin
+  if GComPort = nil then
+  begin
+    lbStatus.Text := 'Порт не открыт';
+    Exit;
+  end;
 
-GComPort.Write(HexStrToArray(edHexStr.Text));
+  if not TryParseHexBytes(edHexStr.Text, Bytes, Err) then
+  begin
+    lbStatus.Text := 'HEX: ' + Err;
+    Log(lbStatus.Text);
+    Exit;
+  end;
+  if Length(Bytes) = 0 then Exit;
+
+  GComPort.Write(Bytes);
+  lbStatus.Text := 'Отправлено ' + Length(Bytes).ToString + ' байт';
 end;
-
 procedure TfmTermiCOM.btClearBufferClick(Sender: TObject);
 begin
   //SS.Clear;
@@ -532,10 +880,63 @@ begin
   puPortList.IsOpen:= false;
 end;
 
-procedure TfmTermiCOM.Log(const S: string);
+procedure TfmTermiCOM.DrainPendingLogs(AForce: Boolean);
+var
+  Logs: TArray<string>;
+  I: Integer;
 begin
-//  lbStatus.Text := s;
-  memo1.Lines.Add(s)
+  if (not AForce) and fDestroying then Exit;
+  if FLogLock = nil then Exit;
+
+  FLogLock.Enter;
+  try
+    if (FPendingLogs = nil) or (FPendingLogs.Count = 0) then Exit;
+    SetLength(Logs, FPendingLogs.Count);
+    for I := 0 to FPendingLogs.Count - 1 do
+      Logs[I] := FPendingLogs[I];
+    FPendingLogs.Clear;
+  finally
+    FLogLock.Leave;
+  end;
+
+  Memo1.Lines.BeginUpdate;
+  try
+    for I := 0 to High(Logs) do
+      Memo1.Lines.Add(Logs[I]);
+  finally
+    Memo1.Lines.EndUpdate;
+  end;
+end;
+
+procedure TfmTermiCOM.Log(const S: string);
+var
+  LogText: string;
+begin
+  LogText := S;
+  if (FLogLock = nil) or (FPendingLogs = nil) then Exit;
+
+  // Log вызывается и из потока чтения: туда можно только потокобезопасный буфер
+  if TThread.CurrentThread.ThreadID = System.MainThreadID then
+  begin
+    DrainPendingLogs;
+    if not fDestroying then
+      Memo1.Lines.Add(LogText);
+  end
+  else
+  begin
+    FLogLock.Enter;
+    try
+      FPendingLogs.Add(LogText);
+    finally
+      FLogLock.Leave;
+    end;
+  end;
+end;
+
+procedure TfmTermiCOM.ShowError(const AWhere: string; E: Exception);
+begin
+  lbStatus.Text := ErrorText(AWhere, E);
+  Log(lbStatus.Text);
 end;
 
 procedure TfmTermiCOM.actOpenComPortExecute(Sender: TObject);
@@ -549,21 +950,18 @@ begin
     GComPort.OnRead := OnReadEvent;
     GComPort.OnClose:= OnClose;
     GComPort.OnLog  := log;
+    GComPort.ReadThread.SScript.OnCompileError := OnScriptError;
     GComPort.Script := mmScript.Text;
     GComPort.ActiveScript:= cbActivScript.IsChecked;
-    GComPort.ReadThread.SScript.OnCompileError:= OnScriptError;
-
-    RefreshAutoanswer;
 
     tmUpdateCOMData.Enabled:= true;
 
     btOpenPort.Text:= 'Закрыть';
     lbStatus.Text:= 'Подключен ' + PortName+ ' На скорости '+ selectBaud.ToString;
   except
-    on e: Exception do
-//      memo1.Lines.Add(e.ToString)
-      lbStatus.Text:= e.ToString;
-    end;
+    on E: Exception do
+      ShowError('TfmTermiCOM.actOpenComPortExecute', E);
+  end;
   //FM.Initialize;
 end;
 
@@ -575,11 +973,8 @@ begin
 end;
 
 procedure TfmTermiCOM.btOpenPortClick(Sender: TObject);
-var
-  PortName: string;
-  i: integer;
 begin
-  if cbSelectComPort.ItemIndex=-1 then
+  if edComPort.Text.Trim = '' then
     begin
       memo1.Lines.Add('Не выбран порт') ;
       exit;
@@ -617,25 +1012,26 @@ begin
         Memo1.Lines.SaveToFile(FileName) ;
         lbStatus.text := 'Сохранено: '+ FileName;
       except
-         on e: Exception do
-           begin
-             Memo1.Lines.Add(FileName+', Ошибка сохранения файла: '+  e.Message+#13);
-           end;
+        on E: Exception do
+          ShowError('TfmTermiCOM.btSaveClick', E);
       end;
     end;
 end;
 
 procedure TfmTermiCOM.btSaveScriptClick(Sender: TObject);
 begin
-  mmScript.Lines.SaveToFile(extractFilePath(ParamStr(0))      + 'autoanswerscript.txt')
+  SaveCurrentScript;
+  lbStatus.Text := 'Скрипт сохранён: ' + ScriptDisplayName(FCurrentScriptFile);
 end;
 
 procedure TfmTermiCOM.btScriptApplyClick(Sender: TObject);
 begin
-  ScriptTester.Compile(mmScript.Text) ;
+  ApplyScriptText;
+end;
 
-  if assigned(GComPort) then
-    GComPort.Script := mmScript.Text;
+procedure TfmTermiCOM.Button1Click(Sender: TObject);
+begin
+  lyMacroButtons.Visible := not lyMacroButtons.Visible;
 end;
 
 procedure TfmTermiCOM.Button2Click(Sender: TObject);
@@ -685,6 +1081,33 @@ procedure TfmTermiCOM.cbActivScriptChange(Sender: TObject);
 begin
   if assigned(GComPort) then
   GComPort.ActiveScript:= cbActivScript.IsChecked;
+end;
+
+procedure TfmTermiCOM.cbScriptChange(Sender: TObject);
+var
+  NewFile: string;
+begin
+  if FLoadingScript or (FScriptFiles = nil) or (cbScript.ItemIndex < 0) then
+    Exit;
+
+  NewFile := FScriptFiles[cbScript.ItemIndex];
+  if SameText(NewFile, FCurrentScriptFile) then
+    Exit;
+
+  // не теряем правки в предыдущем скрипте при переключении
+  SaveCurrentScript;
+  FCurrentScriptFile := NewFile;
+  LoadScriptStrings(mmScript.Lines, FCurrentScriptFile);
+  Settings.SetValue('ScriptFile', FCurrentScriptFile);
+  lbStatus.Text := 'Скрипт: ' + ScriptDisplayName(FCurrentScriptFile);
+  ApplyScriptText;
+end;
+
+procedure TfmTermiCOM.cbBaudKeyDown(Sender: TObject; var Key: Word;
+  var KeyChar: WideChar; Shift: TShiftState);
+begin
+   if not CharInSet(KeyChar, ['0'..'9']) then
+    KeyChar := #0;
 end;
 
 procedure TfmTermiCOM.cbBrowserChange(Sender: TObject);
@@ -808,12 +1231,6 @@ end;
 procedure TfmTermiCOM.DropDownedComPortButtonMouseEnter(Sender: TObject);
 begin
   TComPortHelper.Refresh;
-end;
-
-procedure TfmTermiCOM.lbAutoanswerItemClick(const Sender: TCustomListBox; const
-    Item: TListBoxItem);
-begin
-  edAutoanswer.Text := lbAutoanswer.ListItems[lbAutoanswer.ItemIndex].Text
 end;
 
 procedure TfmTermiCOM.lbHistoryItemClick(const Sender: TCustomListBox; const
@@ -982,42 +1399,46 @@ begin
 end;
 
 procedure TfmTermiCOM.OnScriptError(ACol, ALine: cardinal; ErrMsg: string);
-begin
-  if mmScript.Text = '' then exit;
-  mmScript.Model.CaretPosition := TCaretPosition.Create(ALine - 1, ACol - 1);
-
-  mmScript.SelectWord  ;
-  mmScript.SetFocus;
-//  Log('Compilation error: "' + ErrMsg + '"');
-  Log('Ошибка скрипта: "' + ErrMsg + '"' );
-end;
-
-procedure TfmTermiCOM.RefreshAutoanswer;
-begin
-  if Assigned(GComPort) then
-    begin
-      GComPort.AutoAnswer.Clear;
-
-      for var I := 0 to lbAutoanswer.Count-1 do
-        begin
-          if lbAutoanswer.ListItems[i].IsChecked then
-            GComPort.AutoAnswer.Add(TAutoAnswer.Create(lbAutoanswer.Items.Names[i], lbAutoanswer.Items.ValueFromIndex[i])) ;
-        end;
-    end;
-end;
-
-function TfmTermiCOM.selectBaud: cardinal;
 var
-  BaudRate:cardinal;
+  Line, Col: Integer;
+  Styled: TRichEditStyled;
 begin
-  result:= 115200;
-  try
-    result:=cbBaud.Text.ToInteger;
-  except
-    on e: Exception do
-      lbStatus.Text:= 'Ошибка выбора скорости порта: '+cbBaud.Text;
+  if mmScript.Text = '' then Exit;
+
+  lbStatus.Text := 'Ошибка скрипта: ' + ErrMsg;
+  Log(lbStatus.Text);
+
+  // Lape отдаёт 1-based номера; 0 означает «неизвестно».
+  if ALine = 0 then Exit;
+  if mmScript.Presentation is TRichEditStyled then
+  begin
+    Styled := TRichEditStyled(mmScript.Presentation);
+    Styled.ShowError := True;
+    if ALine <= Cardinal(mmScript.Lines.Count) then
+      Styled.ErrorLine := ALine;
   end;
 
+  Line := Integer(ALine) - 1;
+  Col := Integer(ACol) - 1;
+  if Line < 0 then Exit;
+  if Line >= mmScript.Lines.Count then
+    Line := mmScript.Lines.Count - 1;
+  if Col < 0 then Col := 0;
+
+  // Не вызываем SetFocus: ошибка может прийти из потока чтения, пока
+  // пользователь печатает в другом поле.
+  mmScript.Model.CaretPosition := TCaretPosition.Create(Line, Col);
+  mmScript.SelectWord;
+end;
+function TfmTermiCOM.selectBaud: cardinal;
+var
+  Baud: Integer;
+begin
+  Result := 115200;
+  if TryStrToInt(cbBaud.Text.Trim, Baud) and (Baud > 0) then
+    Result := Baud
+  else
+    lbStatus.Text := 'Ошибка выбора скорости порта: ' + cbBaud.Text;
 end;
 
 procedure TfmTermiCOM.SendBytes(Bytes: TBytes);
@@ -1110,24 +1531,163 @@ begin
   if (Shift = [ssCtrl]) and (Key=85) then SendBytes([$15]);
 end;
 
+procedure ReplaceTextUsingModelByIndex(Memo: TMemo; AbsoluteIndex, LengthToReplace: Integer; const NewText: string);
+var
+  CaretPos: TCaretPosition;
+begin
+  // Конвертируем абсолютный индекс в структуру TCaretPosition
+  CaretPos := Memo.Model.TextPosToPos(AbsoluteIndex);
+
+  // Вызываем замену через модель
+  Memo.Model.Replace(CaretPos, LengthToReplace, NewText);
+end;
+
+procedure AddTextWithoutLineBreak(Memo: TMemo; const AText: string);
+var
+  OldLen, newlen: Integer;
+  FirstChar: Char;
+  S: string;
+  i: Integer;
+begin
+  // Если добавлять нечего – выходим
+  if AText = '' then
+    Exit;
+
+  // Запоминаем длину текста до добавления
+  OldLen := Length(Memo.Text);
+  // Запоминаем первый символ добавляемого текста
+  FirstChar := AText[1];
+
+  // Добавляем через штатный Lines.Add (появится разделитель)
+  Memo.Lines.Add(AText);
+
+  // Работаем с копией текста для оптимизации
+  //S := Memo.Text;
+
+  // Начинаем проверку с символа, следующего за старым концом
+  i := OldLen + 1;
+  newlen:=  Length(Memo.Text);
+  // Удаляем все символы, пока не встретим первый символ добавляемого текста
+//  while i <= Length(Memo.Text) do
+//  begin
+//    if Memo.Text[i] = FirstChar then
+//      Break;                // нашли начало нашего текста – стоп
+//   // Delete(Memo.Text, i, 1);        // удаляем «лишний» символ (разделитель)
+//    Memo.model.Replace().Lines.Text[i]:='';
+//    // i не увеличиваем, т.к. следующий символ сместился на его место
+//  end;
+   ReplaceTextUsingModelByIndex(memo, OldLen,2, '  ');
+  // Применяем изменения
+  //Memo.Text := S;
+end;
+//procedure TfmTermiCOM.tmUpdateCOMDataTimer(Sender: TObject);
+//var
+//  Buffer: TBytes;
+//  BytesRead: Integer;
+//  txt: string;
+//  SB: TStringBuilder;
+//  SL: TStringList;
+//begin
+//  if fMemoUpdating then Exit;
+//  fMemoUpdating := True;
+//  try
+//    if GComPort.IsChanged then
+//    begin
+//      // Сбрасываем флаг сразу, чтобы не пропустить новые данные во время обработки
+//      // счётчик сбрасывается внутри GetIsChanged
+//
+//      SB := TStringBuilder.Create;
+//      SL := TStringList.Create;
+//      try
+//        // Выделяем память под буфер один раз ДО цикла
+//        SetLength(Buffer, 4096);
+//
+//        while True do
+//        begin
+//          // Передаем буфер. Read не уменьшит его физический размер,
+//          // он вернет реальное количество байт в BytesRead
+//          BytesRead := CB.Read(Buffer, Length(Buffer));
+//          if BytesRead = 0 then Break;
+//
+//          // Конвертируем только реально прочитанный кусок данных,
+//          // не трогая «хвост» массива Buffer
+//          if cbHEX.IsChecked then
+//            txt := BytesToHexStr(Copy(Buffer, 0, BytesRead))
+//          else
+//            txt := TEncoding.ANSI.GetString(Buffer, 0, BytesRead);
+//
+//          txt := StripAnsiCodes(txt);
+//
+//          if not FM.HandleReceivedData(txt) then
+//          begin
+//            // Накапливаем текст в памяти, это невероятно быстро
+//            SB.Append(txt);
+//          end;
+//        end;
+//
+//        // Если что-то накопилось для вывода в Memo
+//        if SB.Length > 0 then
+//        begin
+//          memo1.Lines.BeginUpdate;
+//          try
+//            if memo1.Lines.Count = 0 then
+//              memo1.Lines.Add(SB.ToString)
+//            else
+//            begin
+//              // Склеиваем с последней строкой всего ОДИН раз вместо тысяч итераций
+//              SL.Text:= SB.ToString   ;
+////              var LastLineIdx := memo1.Lines.Count - 1;
+//              for var i := 0 to SL.Count-1 do
+//                begin
+//                  if i=0 then
+//                    memo1.Lines.Strings[memo1.Lines.Count-1]:= memo1.Lines.Strings[memo1.Lines.Count-1]+ SL.Strings[i]
+//                  else
+//                    memo1.Lines.Add(SL.Strings[i])
+//                  ;
+//                end;
+// //            AddTextWithoutLineBreak(memo1, SL.Strings[i])
+////              memo1.Lines[LastLineIdx] := memo1.Lines[LastLineIdx] + SB.ToString;
+//            end;
+//
+//            // Автопрокрутка выполняется один раз после добавления всей пачки
+//            if cbScroll.IsChecked then
+//              memo1.GoToTextEnd;
+//
+//            if memo1.Lines.Count > 3000 then // удерживаем не более 3000 строк в памяти
+//              while memo1.Lines.Count > 2500 do
+//                memo1.Lines.Delete(0);
+//          finally
+//            memo1.Lines.EndUpdate;
+//          end;
+//        end;
+//
+//      finally
+//        SB.Free;
+//        SL.Free;
+//      end;
+//    end;
+//  finally
+//    fMemoUpdating := False;
+//  end;
+//end;
 procedure TfmTermiCOM.tmUpdateCOMDataTimer(Sender: TObject);
 var
   Buffer: TBytes;
   BytesRead: Integer;
   txt: string;
   SB: TStringBuilder;
-  SL: TStringList;
+  RawText: string;
+  Parts: TArray<string>;
+  i, LastLineIdx: Integer;
 begin
   if fMemoUpdating then Exit;
   fMemoUpdating := True;
   try
-    if GComPort.IsChanged then
-    begin
-      // Сбрасываем флаг сразу, чтобы не пропустить новые данные во время обработки
-      GComPort.IsChanged := False;
+    DrainPendingLogs;
+    if (GComPort = nil) or (not GComPort.IsChanged) then Exit;
+    // счётчик пакетов уже сброшен внутри GComPort.GetIsChanged
 
-      SB := TStringBuilder.Create;
-      SL := TStringList.Create;
+    SB := TStringBuilder.Create;
       try
         // Выделяем память под буфер один раз ДО цикла
         SetLength(Buffer, 4096);
@@ -1158,36 +1718,50 @@ begin
         // Если что-то накопилось для вывода в Memo
         if SB.Length > 0 then
         begin
+          // 1. Нормализуем переносы строк: сначала CRLF -> LF, затем CR -> LF.
+          // Это гарантирует корректное разбиение на строки при любых вариантах переноса (0D 0A, 0A или 0D).
+          RawText := SB.ToString;
+          RawText := RawText.Replace(#13#10, #10).Replace(#13, #10);
+
+          // 2. Разбиваем текст на части по символу LF (#10)
+          Parts := RawText.Split([#10]);
+
           memo1.Lines.BeginUpdate;
           try
             if memo1.Lines.Count = 0 then
-              memo1.Lines.Add(SB.ToString)
+            begin
+              for i := 0 to High(Parts) do
+                memo1.Lines.Add(Parts[i]);
+            end
             else
             begin
-              // Склеиваем с последней строкой всего ОДИН раз вместо тысяч итераций
-              SL.Text:= SB.ToString   ;
-//              var LastLineIdx := memo1.Lines.Count - 1;
-              for var i := 0 to SL.Count-1 do
-              memo1.Lines.Add(SL.Strings[i]);
-//              memo1.Lines[LastLineIdx] := memo1.Lines[LastLineIdx] + SB.ToString;
+              LastLineIdx := memo1.Lines.Count - 1;
+              for i := 0 to High(Parts) do
+              begin
+                if i = 0 then
+                  // Добавляем к последней существующей строке (продолжаем её)
+                  memo1.Lines[LastLineIdx] := memo1.Lines[LastLineIdx] + Parts[i]
+                else
+                  // Все последующие части добавляем как новые строки
+                  memo1.Lines.Add(Parts[i]);
+              end;
             end;
 
             // Автопрокрутка выполняется один раз после добавления всей пачки
             if cbScroll.IsChecked then
               memo1.GoToTextEnd;
 
-            if memo1.Lines.Count > 5000 then // удерживаем не более 2000 строк в памяти
-              while memo1.Lines.Count > 1500 do
+            if memo1.Lines.Count > 3000 then // удерживаем не более 3000 строк в памяти
+              while memo1.Lines.Count > 2500 do
                 memo1.Lines.Delete(0);
           finally
             memo1.Lines.EndUpdate;
           end;
         end;
 
-      finally
-        SB.Free;
-        SL.Free;
-      end;
+    finally
+      SB.Free;
+      // SL.Free; // Удалено, так как TStringList больше не используется
     end;
   finally
     fMemoUpdating := False;
